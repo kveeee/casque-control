@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "Casque Control",
+    "slug": "casque-control",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#0a0908",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.yvngkvee.casquecontrol",
+      "infoPlist": {
+        "NSBluetoothAlwaysUsageDescription": "Découvrir et piloter votre casque Bluetooth.",
+        "NSBluetoothPeripheralUsageDescription": "Découvrir et piloter votre casque Bluetooth.",
+        "UIBackgroundModes": ["audio"]
+      }
+    },
+    "android": {
+      "package": "com.yvngkvee.casquecontrol",
+      "permissions": [
+        "BLUETOOTH_SCAN",
+        "BLUETOOTH_CONNECT",
+        "ACCESS_FINE_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "WAKE_LOCK",
+        "INTERNET"
+      ],
+      "allowBackup": false
+    },
+    "plugins": [
+      ["expo-av"],
+      ["expo-document-picker"]
+    ]
+  }
+}

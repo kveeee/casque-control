@@ -1,0 +1,1348 @@
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import {
+  SafeAreaView, View, Text, ScrollView, TouchableOpacity, Switch,
+  Modal, Alert, StyleSheet, StatusBar, Platform, PermissionsAndroid, PanResponder, TextInput,
+} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+let BleManager = null;
+let DocumentPicker = null;
+let TrackPlayer = null;
+try { BleManager = require('react-native-ble-plx').BleManager; } catch (e) {}
+try { DocumentPicker = require('expo-document-picker'); } catch (e) {}
+try { TrackPlayer = require('react-native-track-player').default; } catch (e) {}
+let SecureStore = null;
+try { SecureStore = require('expo-secure-store'); } catch (e) {}
+if (TrackPlayer && TrackPlayer.registerPlaybackService) {
+  TrackPlayer.registerPlaybackService(() => async () => {});
+}
+
+const STORAGE_KEY = 'cc_state_v2';
+
+function hslRgb(h, s, l) {
+  s /= 100; l /= 100;
+  const k = (n) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return {
+    r: Math.round(255 * f(0)),
+    g: Math.round(255 * f(8)),
+    b: Math.round(255 * f(4)),
+  };
+}
+function hsl(h, s, l) {
+  const { r, g, b } = hslRgb(h, s, l);
+  return 'rgb(' + r + ',' + g + ',' + b + ')';
+}
+function hsla(h, s, l, a) {
+  const { r, g, b } = hslRgb(h, s, l);
+  return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
+}
+
+const ACCENTS = {
+  'Or': 45, 'Ambre': 30, 'Rubis': 350, 'Violet': 270,
+  'Saphir': 220, 'Cyan': 190, 'Émeraude': 155,
+};
+const GRAYS = {
+  'Nuit profonde': { bg: '#070606', c1: '#14120f', c2: '#0d0c0a', line: '#26211a', txt: '#e9e2d4', sub: '#8a8070', icon: '#57503f', soft: '#1c1812', chip: '#3a3122' },
+  'Graphite': { bg: '#0c0d0f', c1: '#181a1d', c2: '#101214', line: '#2a2d32', txt: '#e8eaed', sub: '#9aa0a6', icon: '#5f646b', soft: '#1d2023', chip: '#34383e' },
+  'Pierre claire': { bg: '#121314', c1: '#1f2123', c2: '#171819', line: '#33363a', txt: '#f0ede8', sub: '#a8a29a', icon: '#6b665e', soft: '#242628', chip: '#3c3f43' },
+};
+function buildAccent(hue) {
+  return {
+    base: hsl(hue, 62, 42),
+    mid: hsl(hue, 68, 52),
+    light: hsl(hue, 80, 74),
+    onAccent: '#0d0b08',
+    glow: hsla(hue, 68, 52, 0.28),
+  };
+}
+
+const EQ_BANDS = ['60', '150', '400', '1k', '2.4k', '15k'];
+const RAW_PRESETS = {
+  'Flat': [50, 50, 50, 50, 50, 50],
+  'Bass boost': [85, 75, 60, 45, 40, 42],
+  'Podcast': [-10, 30, 60, 70, 55, 20],
+  'Gaming': [70, 40, 45, 65, 80, 55],
+  'Nuit': [25, 35, 50, 45, 35, 15],
+  'Vocal clair': [-15, 10, 45, 75, 70, 40],
+  'Concert': [70, 55, 45, 55, 65, 75],
+};
+const toDb = (v) => Math.round(((v - 50) * 12) / 50 * 10) / 10;
+const PRESETS = {};
+Object.keys(RAW_PRESETS).forEach((k) => { PRESETS[k] = RAW_PRESETS[k].map(toDb); });
+
+const ACTIONS = [
+  'Lecture / Pause', 'Piste suivante', 'Piste précédente', 'Assistant vocal',
+  'Mode transparence', 'ANC on/off', 'Volume +', 'Volume −',
+  'Lancer un mood', 'Minuteur sommeil',
+];
+const DELAYS = [0.5, 1, 2];
+const MOODS = { 'Détente': '😌', 'Motivation': '🔥', 'Focus': '🎯', 'Triste': '🌧️', 'Fête': '🎉' };
+const ACCOUNTS = [
+  { id: 'yt', name: 'YouTube Music', desc: 'Streaming + playlists' },
+  { id: 'spotify', name: 'Spotify', desc: 'Streaming' },
+  { id: 'deezer', name: 'Deezer', desc: 'Streaming' },
+  { id: 'gmail', name: 'Google (compte)', desc: 'Connexion unifiée YouTube & Drive' },
+  { id: 'local', name: 'Fichiers locaux', desc: 'MP3, FLAC stockés sur le téléphone' },
+];
+const CODECS = ['SBC', 'AAC', 'aptX', 'LDAC', 'LC3'];
+const initialTracks = [
+  { id: 1, title: 'Golden Hour', artist: 'Luma', mood: 'Détente', fav: true, src: 'local' },
+  { id: 2, title: 'Rise Up', artist: 'Kinetic', mood: 'Motivation', fav: false, src: 'local' },
+  { id: 3, title: 'Deep Work', artist: 'Ambient Nine', mood: 'Focus', fav: false, src: 'local' },
+  { id: 4, title: 'Rainy Night', artist: 'Sora', mood: 'Triste', fav: false, src: 'local' },
+  { id: 5, title: 'Neon Party', artist: 'Vox District', mood: 'Fête', fav: true, src: 'local' },
+  { id: 6, title: 'Ocean Breeze', artist: 'Marlow', mood: 'Détente', fav: false, src: 'local' },
+  { id: 7, title: 'Grind Mode', artist: 'Torq', mood: 'Motivation', fav: false, src: 'local' },
+];
+const defaultBindings = [
+  { id: 'b1', side: 'Droit', gesture: 'Double-tap', holdMs: 800, repeat: 1, steps: [{ type: 'action', name: 'Lecture / Pause' }] },
+  { id: 'b2', side: 'Droit', gesture: 'Triple-tap', holdMs: 800, repeat: 1, steps: [{ type: 'action', name: 'Piste suivante' }] },
+  { id: 'b3', side: 'Gauche', gesture: 'Appui long', holdMs: 1000, repeat: 1, steps: [{ type: 'action', name: 'ANC on/off' }] },
+  { id: 'b4', side: 'Droit', gesture: 'Appui long', holdMs: 1500, repeat: 1, steps: [{ type: 'action', name: 'Assistant vocal' }] },
+];
+const stepLabel = (s) => (s.type === 'delay' ? 'Attendre ' + s.s + ' s' : s.name);
+const gestureName = (b) => (b.gesture === 'Appui long' ? 'Appui long ' + b.holdMs / 1000 + ' s' : b.gesture);
+
+const DEFAULT_STATE = {
+  onboarded: false,
+  accentName: 'Or',
+  customHue: 45,
+  grayName: 'Nuit profonde',
+  eq: [0, 0, 0, 0, 0, 0],
+  preset: 'Flat',
+  volume: 60,
+  maxVolume: 85,
+  anc: true,
+  transparency: false,
+  bindings: defaultBindings,
+  accounts: ['local'],
+  limits: {
+    dailyLimit: 180,
+    log: {},
+    scheduleOn: false,
+    days: [true, true, true, true, true, false, false],
+    eqLocked: false,
+    ancLocked: false,
+    pinEnabled: false,
+  },
+  automations: [
+    { id: 1, name: '🌙 Réveil doux', desc: 'Connexion entre 6h et 9h → preset Nuit + volume 40 %', on: true },
+    { id: 2, name: '🎯 Passage en Focus', desc: "Ouverture d'une app de travail → mood Focus + ANC forcé", on: true },
+    { id: 3, name: '🔌 Batterie faible', desc: 'Sous 15 % de batterie → ANC off et volume plafonné à 50 %', on: false },
+  ],
+  tracks: initialTracks,
+};
+
+function todayStr() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function weekMinutes(L) {
+  let total = 0;
+  const now = Date.now();
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(now - i * 86400000).toISOString().slice(0, 10);
+    total += L.log && L.log[d] ? L.log[d] : 0;
+  }
+  return total;
+}
+
+function Card({ ui, children, style }) {
+  return (
+    <View style={[st.card, { backgroundColor: ui.g.c1, borderColor: ui.g.line }, style]}>
+      {children}
+    </View>
+  );
+}
+
+function Chip({ ui, active, children, onPress }) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      style={[st.chip, active ? { backgroundColor: ui.a.mid } : { backgroundColor: 'transparent', borderColor: ui.g.chip, borderWidth: 1 }]}
+    >
+      <Text style={{ fontSize: 12, color: active ? ui.a.onAccent : ui.g.sub, fontWeight: active ? '600' : '400' }}>{children}</Text>
+    </TouchableOpacity>
+  );
+}
+
+function AccentButton({ ui, children, onPress, style }) {
+  return (
+    <TouchableOpacity onPress={onPress} style={[st.accentBtn, { backgroundColor: ui.a.mid }, style]}>
+      <Text style={{ color: ui.a.onAccent, fontWeight: '600', fontSize: 14 }}>{children}</Text>
+    </TouchableOpacity>
+  );
+}
+
+function Sw({ ui, checked, onChange, disabled }) {
+  return (
+    <Switch
+      value={checked}
+      disabled={disabled}
+      onValueChange={onChange}
+      trackColor={{ false: ui.g.chip, true: ui.a.mid }}
+      thumbColor={checked ? ui.a.onAccent : ui.g.sub}
+    />
+  );
+}
+
+function Bar({ ui, value, min, max, step, onChange, disabled, color }) {
+  const widthRef = useRef(0);
+  const pan = useRef();
+  pan.current = { value, min, max, step: step || 1, onChange, disabled };
+  const resp = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => !pan.current.disabled,
+      onMoveShouldSetPanResponder: () => !pan.current.disabled,
+      onPanResponderGrant: (e) => handle(e),
+      onPanResponderMove: (e) => handle(e),
+    })
+  ).current;
+  function handle(e) {
+    const p = pan.current;
+    if (p.disabled || !widthRef.current) return;
+    const x = Math.min(Math.max(e.nativeEvent.locationX, 0), widthRef.current);
+    let v = p.min + (x / widthRef.current) * (p.max - p.min);
+    v = Math.round(v / p.step) * p.step;
+    v = Math.min(p.max, Math.max(p.min, v));
+    v = Math.round(v * 10) / 10;
+    if (v !== p.value) p.onChange(v);
+  }
+  const pct = ((value - min) / (max - min)) * 100;
+  return (
+    <View
+      {...resp}
+      onLayout={(e) => { widthRef.current = e.nativeEvent.layout.width; }}
+      style={[st.barTrack, { backgroundColor: ui.g.chip, opacity: disabled ? 0.4 : 1 }]}
+    >
+      <View style={[st.barFill, { backgroundColor: color || ui.a.mid, width: pct + '%' }]} />
+    </View>
+  );
+}
+
+function Section({ ui, icon, title, sub, children }) {
+  return (
+    <Card ui={ui} style={{ marginBottom: 12 }}>
+      <View style={st.secHead}>
+        <Text style={{ fontSize: 16, color: ui.a.mid }}>{icon}</Text>
+        <View style={{ flex: 1, marginLeft: 8 }}>
+          <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>{title}</Text>
+          {sub ? <Text style={{ fontSize: 11, color: ui.g.sub }}>{sub}</Text> : null}
+        </View>
+      </View>
+      {children}
+    </Card>
+  );
+}
+
+function ToggleRow({ ui, label, desc, value, onChange, disabled }) {
+  return (
+    <View style={st.rowBetween}>
+      <View style={{ flex: 1, paddingRight: 10 }}>
+        <Text style={{ fontSize: 14, color: ui.g.txt }}>{label}</Text>
+        {desc ? <Text style={{ fontSize: 11, color: ui.g.sub }}>{desc}</Text> : null}
+      </View>
+      <Sw ui={ui} checked={value} onChange={onChange} disabled={disabled} />
+    </View>
+  );
+}
+
+const OB_TIPS = [
+  { icon: '🎧', title: 'Bienvenue sur Casque Control', text: "Ton casque, tes règles : touches, égaliseur, ANC et musique par moods, tout au même endroit." },
+  { icon: '🛡', title: 'Tes oreilles, protégées', text: 'Plafond de volume à 85 % et quota quotidien activés par défaut (EN 50332, OMS 60/60). Tout se règle dans Réglages.' },
+  { icon: '🎵', title: 'Musique par mood', text: 'Détente, Motivation, Focus… Importe tes MP3/FLAC puis touche un mood : le mix démarre.' },
+];
+
+function Onboarding({ ui, onDone }) {
+  const [step, setStep] = useState(0);
+  const t = OB_TIPS[step];
+  return (
+    <View style={[st.root, { backgroundColor: ui.g.bg }]}>
+      <StatusBar barStyle="light-content" />
+      <SafeAreaView style={{ flex: 1, justifyContent: 'center', padding: 24 }}>
+        <Text style={{ fontSize: 46, textAlign: 'center', marginBottom: 18 }}>{t.icon}</Text>
+        <Text style={{ fontSize: 20, fontWeight: '700', color: ui.a.light, textAlign: 'center', marginBottom: 10, letterSpacing: 1 }}>{t.title}</Text>
+        <Text style={{ fontSize: 14, color: ui.g.sub, textAlign: 'center', lineHeight: 22, marginBottom: 30 }}>{t.text}</Text>
+        <View style={{ flexDirection: 'row', justifyContent: 'center', marginBottom: 26 }}>
+          {OB_TIPS.map((_, i) => (
+            <View key={i} style={[st.obDot, i === step ? { backgroundColor: ui.a.mid } : { backgroundColor: ui.g.chip }]} />
+          ))}
+        </View>
+        <AccentButton ui={ui} onPress={() => (step < OB_TIPS.length - 1 ? setStep(step + 1) : onDone())}>
+          {step < OB_TIPS.length - 1 ? 'Suivant' : "C'est parti"}
+        </AccentButton>
+        <TouchableOpacity onPress={onDone} style={{ paddingVertical: 14 }}>
+          <Text style={{ fontSize: 12, color: ui.g.sub, textAlign: 'center' }}>Passer</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
+    </View>
+  );
+}
+
+function CasqueScreen({ ui, connected, setConnected, deviceName, battery }) {
+  const [devices, setDevices] = useState([]);
+  const [scanning, setScanning] = useState(false);
+  const [codec, setCodec] = useState('AAC');
+  const [gameMode, setGameMode] = useState(false);
+  const [wear, setWear] = useState(true);
+  const [multipoint, setMultipoint] = useState(false);
+  const [bip, setBip] = useState(false);
+  const bleRef = useRef(null);
+
+  async function askPerms() {
+    if (Platform.OS !== 'android') return;
+    try {
+      await PermissionsAndroid.requestMultiple([
+        PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN,
+        PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT,
+        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+      ]);
+    } catch (e) {}
+  }
+
+  function scan() {
+    if (!BleManager) {
+      Alert.alert('Module BLE absent', "react-native-ble-plx n'est pas dans ce build.");
+      return;
+    }
+    if (scanning) {
+      bleRef.current.stopDeviceScan();
+      setScanning(false);
+      return;
+    }
+    askPerms().then(() => {
+      setDevices([]);
+      setScanning(true);
+      if (!bleRef.current) bleRef.current = new BleManager();
+      bleRef.current.startDeviceScan(null, null, (error, device) => {
+        if (error) { setScanning(false); return; }
+        if (device && device.name) {
+          setDevices((prev) => (prev.find((d) => d.id === device.id) ? prev : [...prev, device]));
+        }
+      });
+      setTimeout(() => {
+        if (bleRef.current) bleRef.current.stopDeviceScan();
+        setScanning(false);
+      }, 10000);
+    });
+  }
+
+  async function connect(device) {
+    if (!bleRef.current) bleRef.current = new BleManager();
+    try {
+      const dev = await bleRef.current.connectToDevice(device.id, { autoConnect: true });
+      await dev.discoverAllServicesAndCharacteristics();
+      setConnected(true, dev.name || 'Casque');
+      const svcs = await dev.services();
+      for (const sv of svcs) {
+        if (sv.uuid.toLowerCase().startsWith('0000180f')) {
+          const chars = await sv.characteristics();
+          if (chars[0] && chars[0].value) {
+            const bytes = [];
+            const b64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+            const clean = String(chars[0].value).replace(/=+$/, '');
+            let bits = 0, value = 0;
+            for (let i = 0; i < clean.length; i++) {
+              const idx = b64.indexOf(clean[i]);
+              if (idx < 0) continue;
+              value = (value << 6) | idx;
+              bits += 6;
+              if (bits >= 8) { bits -= 8; bytes.push((value >>> bits) & 0xff); }
+            }
+            if (bytes.length > 0) setBattery(bytes[0]);
+          }
+        }
+      }
+    } catch (e) {
+      Alert.alert('Échec de connexion', String(e.message || e));
+    }
+  }
+
+  return (
+    <View>
+      <Card ui={ui} style={{ marginBottom: 12, borderColor: connected ? ui.a.mid : ui.g.line }}>
+        <View style={st.rowStart}>
+          <View style={[st.iconBox, { backgroundColor: ui.g.soft, borderColor: connected ? ui.a.mid : ui.g.line }]}>
+            <Text style={{ fontSize: 22 }}>🎧</Text>
+          </View>
+          <View style={{ flex: 1, marginLeft: 12 }}>
+            <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>{connected ? deviceName : 'Casque non connecté'}</Text>
+            <Text style={{ fontSize: 11, color: ui.g.sub }}>
+              {connected ? 'Batterie ' + (battery != null ? battery + ' %' : '—') + ' · Codec ' + codec + (gameMode ? ' · Game mode' : '') : 'Appuie sur Scanner pour le trouver'}
+            </Text>
+          </View>
+          {connected ? (
+            <TouchableOpacity onPress={() => setConnected(false, null)} style={[st.pillBtn, { borderColor: ui.g.chip }]}>
+              <Text style={{ fontSize: 12, color: ui.g.sub }}>Déconnecter</Text>
+            </TouchableOpacity>
+          ) : (
+            <AccentButton ui={ui} onPress={scan} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>
+              {scanning ? 'Scan…' : 'Scanner'}
+            </AccentButton>
+          )}
+        </View>
+      </Card>
+
+      {!connected && devices.length > 0 && (
+        <Card ui={ui} style={{ marginBottom: 12 }}>
+          <Text style={{ fontSize: 12, color: ui.g.sub, marginBottom: 6 }}>Appareils détectés</Text>
+          {devices.map((d) => (
+            <TouchableOpacity key={d.id} style={[st.listRow, { borderBottomColor: ui.g.line }]} onPress={() => connect(d)}>
+              <Text style={{ flex: 1, fontSize: 13, color: ui.g.txt }}>{d.name}</Text>
+              <Text style={{ fontSize: 12, color: ui.a.mid }}>Connecter →</Text>
+            </TouchableOpacity>
+          ))}
+        </Card>
+      )}
+
+      {connected && (
+        <View>
+          <Section ui={ui} icon="⚡" title="Qualité audio" sub="Codec Bluetooth utilisé">
+            <View style={st.chipWrap}>
+              {CODECS.map((c) => (
+                <Chip key={c} ui={ui} active={codec === c} onPress={() => setCodec(c)}>{c}</Chip>
+              ))}
+            </View>
+            <Text style={{ fontSize: 10, color: ui.g.sub, marginTop: 8 }}>
+              AutoEq : importez une courbe d'égalisation mesurée pour votre modèle exact de casque.
+            </Text>
+          </Section>
+
+          <Section ui={ui} icon="🎮" title="Fonctions avancées">
+            <ToggleRow ui={ui} label="Mode jeu (latence réduite)" desc="Synchronisation audio/vidéo optimisée" value={gameMode} onChange={setGameMode} />
+            <ToggleRow ui={ui} label="Détection de port" desc="Pause automatique quand vous retirez le casque" value={wear} onChange={setWear} />
+            <ToggleRow ui={ui} label="Connexion multipoint" desc="Téléphone + PC en même temps" value={multipoint} onChange={setMultipoint} />
+          </Section>
+
+          <Section ui={ui} icon="📍" title="Retrouver mes écouteurs">
+            <TouchableOpacity
+              onPress={() => { setBip(true); setTimeout(() => setBip(false), 2500); }}
+              style={[st.dashedBtn, { borderColor: ui.g.chip, backgroundColor: bip ? ui.a.glow : 'transparent' }]}
+            >
+              <Text style={{ fontSize: 13, color: ui.g.sub }}>🔊 Faire sonner les écouteurs</Text>
+            </TouchableOpacity>
+          </Section>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function AudioScreen({ ui, S, set, eqLocked }) {
+  const applyPreset = (name) => {
+    set({ preset: name, eq: [...PRESETS[name]] });
+  };
+  const setBand = (i, v) => {
+    const eq = [...S.eq];
+    eq[i] = v;
+    set({ eq, preset: 'Custom' });
+  };
+  const effVolume = Math.min(S.volume, S.maxVolume);
+  return (
+    <View>
+      <Card ui={ui} style={{ marginBottom: 12 }}>
+        <View style={st.rowBetween}>
+          <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>Égaliseur</Text>
+          <Text style={{ fontSize: 12, color: ui.g.sub, fontStyle: 'italic' }}>
+            {S.preset}{eqLocked ? ' 🔒' : ''}
+          </Text>
+        </View>
+        <View style={[st.chipWrap, { marginVertical: 10 }]}>
+          {Object.keys(PRESETS).map((p) => (
+            <Chip key={p} ui={ui} active={S.preset === p} onPress={() => (eqLocked ? Alert.alert('Verrouillé', "L'égaliseur est verrouillé (Réglages → Protection auditive).") : applyPreset(p))}>
+              {p}
+            </Chip>
+          ))}
+        </View>
+        {EQ_BANDS.map((band, i) => (
+          <View key={band} style={{ marginBottom: 10 }}>
+            <View style={st.rowBetween}>
+              <Text style={{ fontSize: 11, color: ui.g.sub }}>{band} Hz</Text>
+              <Text style={{ fontSize: 11, color: ui.a.light }}>
+                {S.eq[i] > 0 ? '+' : ''}{S.eq[i]} dB
+              </Text>
+            </View>
+            <Bar ui={ui} min={-12} max={12} step={1} value={S.eq[i]} disabled={eqLocked}
+              onChange={(v) => (eqLocked ? null : setBand(i, v))} />
+          </View>
+        ))}
+      </Card>
+
+      <Card ui={ui} style={{ marginBottom: 12 }}>
+        <View style={st.rowBetween}>
+          <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>🔊 Volume</Text>
+          <Text style={{ fontSize: 14, color: S.volume > S.maxVolume ? '#e06666' : ui.a.light }}>{effVolume} %</Text>
+        </View>
+        <Bar ui={ui} min={0} max={100} value={S.volume}
+          onChange={(v) => {
+            if (v > 85 && S.volume <= 85) {
+              Alert.alert(
+                'Volume élevé',
+                'Au-delà de 85 %, le niveau peut dépasser 80 dB(A) (EN 50332, OMS 60/60). Ton plafond est à ' + S.maxVolume + ' %.',
+                [{ text: 'OK' }]
+              );
+            }
+            set({ volume: v });
+          }} />
+        <Text style={{ fontSize: 10, color: ui.g.sub, marginTop: 6 }}>
+          Plafond maximal : {S.maxVolume} % (modifiable dans Réglages)
+        </Text>
+      </Card>
+
+      <Card ui={ui} style={{ marginBottom: 12 }}>
+        <ToggleRow ui={ui} label="Réduction de bruit (ANC)" desc="Isolation totale du bruit extérieur"
+          value={S.anc || S.limits.ancLocked}
+          disabled={S.limits.ancLocked}
+          onChange={(v) => { set({ anc: v }); if (v) set({ transparency: false }); }} />
+        {S.limits.ancLocked && <Text style={{ fontSize: 10, color: '#e06666', marginTop: 4 }}>🔒 ANC forcé (Réglages)</Text>}
+        <ToggleRow ui={ui} label="Mode transparence" desc="Entendre ce qui vous entoure"
+          value={S.transparency}
+          onChange={(v) => { set({ transparency: v }); if (v) set({ anc: false }); }} />
+      </Card>
+    </View>
+  );
+}
+
+function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTrack }) {
+  const [moodFilter, setMoodFilter] = useState(null);
+  const [showAdd, setShowAdd] = useState(false);
+  const [newTitle, setNewTitle] = useState('');
+  const [newArtist, setNewArtist] = useState('');
+  const [newMood, setNewMood] = useState('Détente');
+  const [importOpen, setImportOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const filtered = moodFilter ? S.tracks.filter((t) => t.mood === moodFilter) : S.tracks;
+
+  async function importFiles() {
+    if (!DocumentPicker || !DocumentPicker.getDocumentAsync) {
+      Alert.alert('Module absent', "expo-document-picker n'est pas disponible dans ce build.");
+      return;
+    }
+    try {
+      setBusy(true);
+      const res = await DocumentPicker.getDocumentAsync({ type: ['audio/*'], multiple: true, copyToCacheDirectory: true });
+      if (res.canceled) return;
+      const added = res.assets.map((a, i) => ({
+        id: 'f' + Date.now() + '_' + i,
+        title: (a.name || 'Fichier').replace(/\.[^.]+$/, ''),
+        artist: 'Importé',
+        mood: newMood,
+        fav: false,
+        src: 'file',
+        url: a.uri,
+      }));
+      set({ tracks: [...S.tracks, ...added] });
+      Alert.alert('Import réussi', added.length + ' fichier(s) ajouté(s) au mood ' + newMood + '.');
+    } catch (e) {
+      Alert.alert('Import impossible', String(e.message || e));
+    }
+    setBusy(false);
+  }
+
+  return (
+    <View>
+      <Card ui={ui} style={{ marginBottom: 12, borderColor: ui.a.mid }}>
+        <Text style={{ fontSize: 11, color: ui.g.sub, textAlign: 'center', marginBottom: 8 }}>Mood du moment</Text>
+        <View style={[st.chipWrap, { justifyContent: 'center' }]}>
+          {Object.entries(MOODS).map(([m, e]) => (
+            <Chip key={m} ui={ui} active={player.track && player.track.mood === m}
+              onPress={() => {
+                const list = S.tracks.filter((t) => t.mood === m);
+                if (list.length) play(list[0]);
+                else Alert.alert('Vide', 'Aucun morceau dans ce mood.');
+              }}>
+              {e} {m}
+            </Chip>
+          ))}
+        </View>
+        <Text style={{ fontSize: 10, color: ui.g.sub, textAlign: 'center', marginTop: 8 }}>
+          Touchez un mood : le mix démarre.
+        </Text>
+      </Card>
+
+      <Card ui={ui} style={{ marginBottom: 12 }}>
+        <View style={st.rowBetween}>
+          <View>
+            <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>Ma bibliothèque</Text>
+            <Text style={{ fontSize: 11, color: ui.g.sub }}>{S.tracks.length} morceaux · stockage local</Text>
+          </View>
+          <TouchableOpacity onPress={() => setShowAdd(!showAdd)} style={[st.plusBtn, { backgroundColor: ui.a.mid }]}>
+            <Text style={{ fontSize: 20, color: ui.a.onAccent }}>+</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={[st.chipWrap, { marginVertical: 10 }]}>
+          <Chip ui={ui} active={!moodFilter} onPress={() => setMoodFilter(null)}>Tous</Chip>
+          {Object.entries(MOODS).map(([m, e]) => (
+            <Chip key={m} ui={ui} active={moodFilter === m} onPress={() => setMoodFilter(moodFilter === m ? null : m)}>{e} {m}</Chip>
+          ))}
+        </View>
+        <Chip ui={ui} active={player.sleepMin > 0}
+          onPress={() => {
+            const next = !player.sleepMin ? 15 : player.sleepMin === 15 ? 30 : player.sleepMin === 30 ? 60 : 0;
+            setPlayer((p) => ({ ...p, sleepMin: next }));
+          }}>
+          ⏱ Minuteur sommeil {player.sleepMin ? player.sleepMin + ' min' : 'off'}
+        </Chip>
+      </Card>
+
+      {showAdd && (
+        <Card ui={ui} style={{ marginBottom: 12, borderColor: ui.a.mid }}>
+          <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 8 }}>Ajouter un morceau</Text>
+          <TextInput value={newTitle} onChangeText={setNewTitle} placeholder="Titre" placeholderTextColor={ui.g.icon}
+            style={[st.input, { backgroundColor: ui.g.soft, borderColor: ui.g.chip, color: ui.g.txt }]} />
+          <TextInput value={newArtist} onChangeText={setNewArtist} placeholder="Artiste" placeholderTextColor={ui.g.icon}
+            style={[st.input, { backgroundColor: ui.g.soft, borderColor: ui.g.chip, color: ui.g.txt }]} />
+          <View style={[st.chipWrap, { marginBottom: 10 }]}>
+            {Object.entries(MOODS).map(([m, e]) => (
+              <Chip key={m} ui={ui} active={newMood === m} onPress={() => setNewMood(m)}>{e} {m}</Chip>
+            ))}
+          </View>
+          <AccentButton ui={ui} onPress={() => {
+            if (!newTitle.trim()) return;
+            set({ tracks: [...S.tracks, { id: 'm' + Date.now(), title: newTitle.trim(), artist: newArtist.trim() || 'Inconnu', mood: newMood, fav: false, src: 'local' }] });
+            setNewTitle(''); setNewArtist(''); setShowAdd(false);
+          }}>
+            Enregistrer dans « {MOODS[newMood]} {newMood} »
+          </AccentButton>
+        </Card>
+      )}
+
+      <Card ui={ui} style={{ marginBottom: 12 }}>
+        <TouchableOpacity style={st.rowBetween} onPress={() => setImportOpen(!importOpen)}>
+          <Text style={{ fontSize: 13, color: ui.a.mid }}>＋ Importer de la musique locale (MP3, FLAC)</Text>
+          <Text style={{ color: ui.g.sub }}>{importOpen ? '▲' : '▼'}</Text>
+        </TouchableOpacity>
+        {importOpen && (
+          <View style={{ marginTop: 10 }}>
+            <Text style={{ fontSize: 11, color: ui.g.sub, marginBottom: 6 }}>Mood cible des fichiers importés :</Text>
+            <View style={[st.chipWrap, { marginBottom: 10 }]}>
+              {Object.entries(MOODS).map(([m, e]) => (
+                <Chip key={m} ui={ui} active={newMood === m} onPress={() => setNewMood(m)}>{e} {m}</Chip>
+              ))}
+            </View>
+            <AccentButton ui={ui} onPress={importFiles} style={{ paddingVertical: 10 }}>
+              {busy ? 'Import…' : 'Choisir des fichiers sur le téléphone'}
+            </AccentButton>
+          </View>
+        )}
+      </Card>
+
+      {filtered.map((t) => {
+        const isPlaying = player.track && player.track.id === t.id && player.playing;
+        return (
+          <Card key={t.id} ui={ui} style={{ marginBottom: 8, borderColor: isPlaying ? ui.a.mid : ui.g.line }}>
+            <View style={st.rowStart}>
+              <TouchableOpacity onPress={() => (isPlaying ? togglePlay() : play(t))}
+                style={[st.playBtn, { backgroundColor: isPlaying ? ui.a.mid : ui.g.soft, borderColor: ui.g.chip }]}>
+                <Text style={{ fontSize: 14, color: isPlaying ? ui.a.onAccent : ui.g.sub }}>{isPlaying ? '❚❚' : '▶'}</Text>
+              </TouchableOpacity>
+              <View style={{ flex: 1, marginLeft: 10 }}>
+                <Text style={{ fontSize: 14, fontWeight: '500', color: ui.g.txt }} numberOfLines={1}>{t.title}</Text>
+                <Text style={{ fontSize: 11, color: ui.g.sub }} numberOfLines={1}>
+                  {t.artist} · {MOODS[t.mood]} {t.mood}{t.url ? ' · 📁' : ''}
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => set({ tracks: S.tracks.map((x) => (x.id === t.id ? { ...x, fav: !x.fav } : x)) })}>
+                <Text style={{ fontSize: 16, color: t.fav ? ui.a.light : ui.g.chip }}>♥</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={{ marginLeft: 12 }} onPress={() => Alert.alert('Supprimer', 'Supprimer « ' + t.title + " » de la bibliothèque ?", [{ text: 'Annuler', style: 'cancel' }, { text: 'Supprimer', style: 'destructive', onPress: () => set({ tracks: S.tracks.filter((x) => x.id !== t.id) }) }])}>
+                <Text style={{ fontSize: 14, color: ui.g.chip }}>🗑</Text>
+              </TouchableOpacity>
+            </View>
+          </Card>
+        );
+      })}
+      {filtered.length === 0 && (
+        <Card ui={ui} style={{ alignItems: 'center' }}>
+          <Text style={{ fontSize: 13, color: ui.g.sub }}>Aucun morceau pour ce mood. Ajoutez-en un ! 🎧</Text>
+        </Card>
+      )}
+    </View>
+  );
+}
+
+function TouchesScreen({ ui, S, set, requirePin }) {
+  const [draft, setDraft] = useState(null);
+  const [addOpen, setAddOpen] = useState(false);
+  const [editIdx, setEditIdx] = useState(null);
+
+  function openEditor(b) {
+    requirePin(() => {
+      setDraft({ ...b, steps: b.steps.map((s) => ({ ...s })) });
+      setAddOpen(false);
+      setEditIdx(null);
+    });
+  }
+  function closeEditor() {
+    setDraft(null);
+  }
+  function save() {
+    set({ bindings: S.bindings.map((x) => (x.id === draft.id ? draft : x)) });
+    closeEditor();
+  }
+  if (!draft) {
+    return (
+      <View>
+        <Card ui={ui} style={{ marginBottom: 12 }}>
+          <Text style={{ fontSize: 12, color: ui.g.sub }}>
+            <Text style={{ color: ui.g.txt, fontWeight: '600' }}>Studio de programmation.</Text> Composez le geste, puis une séquence d'actions (macro) avec délais et répétitions.
+          </Text>
+        </Card>
+        {S.bindings.map((b) => (
+          <Card key={b.id} ui={ui} style={{ marginBottom: 8 }}>
+            <View style={st.rowStart}>
+              <View style={[st.iconBox, { backgroundColor: ui.g.soft, borderColor: ui.g.line }]}>
+                <Text style={{ fontSize: 15 }}>🎛</Text>
+              </View>
+              <View style={{ flex: 1, marginLeft: 10 }}>
+                <Text style={{ fontSize: 13, fontWeight: '600', color: ui.g.txt }}>{gestureName(b)} · {b.side}</Text>
+                <Text style={{ fontSize: 11, color: ui.g.sub }} numberOfLines={2}>
+                  {b.steps.map(stepLabel).join(' → ')}{b.repeat > 1 ? ' (×' + b.repeat + ')' : ''}
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => openEditor(b)} style={[st.pillBtn, { backgroundColor: ui.g.soft, borderColor: ui.g.chip }]}>
+                <Text style={{ fontSize: 12, color: ui.g.txt }}>Programmer</Text>
+              </TouchableOpacity>
+            </View>
+          </Card>
+        ))}
+      </View>
+    );
+  }
+
+  const patch = (p) => setDraft({ ...draft, ...p });
+  const setStep = (i, sObj) => {
+    const arr = [...draft.steps];
+    arr[i] = sObj;
+    patch({ steps: arr });
+  };
+  const delStep = (i) => patch({ steps: draft.steps.filter((_, j) => j !== i) });
+  const move = (i, dir) => {
+    const j = i + dir;
+    if (j < 0 || j >= draft.steps.length) return;
+    const arr = [...draft.steps];
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+    patch({ steps: arr });
+  };
+  const pick = (item) => {
+    if (editIdx != null) {
+      setStep(editIdx, item);
+      setEditIdx(null);
+      setAddOpen(false);
+    } else {
+      patch({ steps: [...draft.steps, item] });
+      setAddOpen(false);
+    }
+  };
+
+  return (
+    <Modal visible={true} animationType="slide">
+      <SafeAreaView style={{ flex: 1, backgroundColor: ui.g.bg }}>
+        <StatusBar barStyle="light-content" />
+        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
+          <Text style={{ fontSize: 16, fontWeight: '700', color: ui.g.txt, marginBottom: 12 }}>Programmer la touche</Text>
+
+          <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 8 }}>1 · Geste</Text>
+          <View style={[st.chipWrap, { marginBottom: 8 }]}>
+            {['Gauche', 'Droit'].map((sd) => (
+              <Chip key={sd} ui={ui} active={draft.side === sd} onPress={() => patch({ side: sd })}>{sd}</Chip>
+            ))}
+          </View>
+          <View style={[st.chipWrap, { marginBottom: 10 }]}>
+            {['Tap', 'Double-tap', 'Triple-tap', 'Appui long'].map((g) => (
+              <Chip key={g} ui={ui} active={draft.gesture === g} onPress={() => patch({ gesture: g })}>{g}</Chip>
+            ))}
+          </View>
+          {draft.gesture === 'Appui long' && (
+            <View style={{ marginBottom: 10 }}>
+              <View style={st.rowBetween}>
+                <Text style={{ fontSize: 11, color: ui.g.sub }}>Durée</Text>
+                <Text style={{ fontSize: 11, color: ui.a.light }}>{draft.holdMs / 1000} s</Text>
+              </View>
+              <Bar ui={ui} min={500} max={2000} step={100} value={draft.holdMs} onChange={(v) => patch({ holdMs: v })} />
+            </View>
+          )}
+          <View style={{ marginBottom: 14 }}>
+            <View style={st.rowBetween}>
+              <Text style={{ fontSize: 11, color: ui.g.sub }}>Répétitions</Text>
+              <Text style={{ fontSize: 11, color: ui.a.light }}>×{draft.repeat}</Text>
+            </View>
+            <Bar ui={ui} min={1} max={5} step={1} value={draft.repeat} onChange={(v) => patch({ repeat: v })} />
+          </View>
+
+          <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 8 }}>2 · Séquence</Text>
+          {draft.steps.map((s, i) => (
+            <View key={i} style={[st.stepRow, { backgroundColor: ui.g.soft, borderColor: ui.g.chip, borderStyle: s.type === 'delay' ? 'dashed' : 'solid' }]}>
+              <View style={[st.stepIdx, { backgroundColor: ui.a.glow }]}>
+                <Text style={{ fontSize: 10, color: ui.a.light }}>{i + 1}</Text>
+              </View>
+              {s.type === 'action' ? (
+                <TouchableOpacity style={{ flex: 1 }} onPress={() => { setEditIdx(i); setAddOpen(true); }}>
+                  <Text style={{ fontSize: 12, color: ui.g.txt }}>{s.name}</Text>
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity style={{ flex: 1 }} onPress={() => {
+                  const idx = DELAYS.indexOf(s.s);
+                  setStep(i, { type: 'delay', s: DELAYS[(idx + 1) % DELAYS.length] });
+                }}>
+                  <Text style={{ fontSize: 12, color: ui.g.sub }}>Attendre {s.s} s</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity onPress={() => move(i, -1)}><Text style={{ color: ui.g.icon, paddingHorizontal: 6 }}>↑</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => move(i, 1)}><Text style={{ color: ui.g.icon, paddingHorizontal: 6 }}>↓</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => delStep(i)}><Text style={{ color: ui.g.icon, paddingHorizontal: 6 }}>🗑</Text></TouchableOpacity>
+            </View>
+          ))}
+          {draft.steps.length === 0 && (
+            <Text style={{ fontSize: 12, color: ui.g.sub, textAlign: 'center', paddingVertical: 10 }}>Séquence vide.</Text>
+          )}
+
+          {addOpen ? (
+            <View style={[st.addBox, { borderColor: ui.g.chip }]}>
+              <Text style={{ fontSize: 10, color: ui.g.sub, letterSpacing: 2, marginBottom: 6 }}>
+                {editIdx != null ? "REMPLACER L'ÉTAPE PAR :" : 'ACTIONS'}
+              </Text>
+              <View style={st.grid2}>
+                {ACTIONS.map((a) => (
+                  <TouchableOpacity key={a}
+                    onPress={() => pick({ type: 'action', name: a })}
+                    style={[st.gridBtn, { borderColor: ui.g.chip }]}>
+                    <Text style={{ fontSize: 11, color: ui.g.sub }}>{a}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={{ fontSize: 10, color: ui.g.sub, letterSpacing: 2, marginTop: 10, marginBottom: 6 }}>DÉLAIS</Text>
+              <View style={st.chipWrap}>
+                {DELAYS.map((d) => (
+                  <Chip key={d} ui={ui} active={false} onPress={() => pick({ type: 'delay', s: d })}>Attendre {d} s</Chip>
+                ))}
+              </View>
+              <TouchableOpacity onPress={() => { setAddOpen(false); setEditIdx(null); }} style={{ marginTop: 10 }}>
+                <Text style={{ fontSize: 12, color: ui.g.sub, textAlign: 'center' }}>Annuler</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <TouchableOpacity onPress={() => { setEditIdx(null); setAddOpen(true); }}
+              style={[st.dashedBtn, { borderColor: ui.g.chip, marginVertical: 10 }]}>
+              <Text style={{ fontSize: 12, color: ui.g.sub }}>+ Ajouter une étape</Text>
+            </TouchableOpacity>
+          )}
+
+          <AccentButton ui={ui} onPress={save} style={{ marginTop: 10 }}>Enregistrer</AccentButton>
+          <TouchableOpacity onPress={closeEditor} style={{ marginTop: 10 }}>
+            <Text style={{ fontSize: 12, color: ui.g.sub, textAlign: 'center' }}>Fermer sans enregistrer</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+function ReglagesScreen({ ui, S, set, requirePin, onReset }) {
+  const L = S.limits;
+  const setL = (p) => set({ limits: { ...L, ...p } });
+  const usedMin = (L.log || {})[todayStr()] || 0;
+  const pct = Math.min(100, Math.round((usedMin / L.dailyLimit) * 100));
+  const weekly = weekMinutes(L);
+  const DAY_LETTERS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+  const [exportOpen, setExportOpen] = useState(false);
+  const exportJson = JSON.stringify({ limites: S.limits, touches: S.bindings, comptes: S.accounts, bibliotheque: S.tracks.map((t) => ({ titre: t.title, mood: t.mood })) }, null, 2);
+  return (
+    <View>
+      <Section ui={ui} icon="🎨" title="Apparence" sub="Couleur d'accent et nuances de gris">
+        <Text style={{ fontSize: 11, color: ui.g.sub, marginBottom: 6 }}>Couleur d'accent</Text>
+        <View style={[st.grid7, { marginBottom: 10 }]}>
+          {Object.entries(ACCENTS).map(([name, hue]) => {
+            const c = buildAccent(hue);
+            return (
+              <TouchableOpacity key={name} onPress={() => set({ accentName: name, customHue: hue })}
+                style={[st.swatch, { backgroundColor: c.mid }, S.accentName === name && { borderColor: ui.g.txt, borderWidth: 2 }]}>
+                {S.accentName === name ? <Text style={{ fontSize: 10, color: c.onAccent }}>✓</Text> : null}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        <View style={st.rowBetween}>
+          <Text style={{ fontSize: 11, color: ui.g.sub }}>Couleur libre</Text>
+          <Text style={{ fontSize: 11, color: ui.a.light }}>{S.accentName === 'Custom' ? 'Custom' : 'Teinte ' + S.customHue + '°'}</Text>
+        </View>
+        <Bar ui={ui} min={0} max={360} step={1} value={S.customHue}
+          onChange={(v) => set({ customHue: v, accentName: 'Custom' })} />
+        <View style={{ marginTop: 10 }}>
+          <Text style={{ fontSize: 11, color: ui.g.sub, marginBottom: 6 }}>Nuance de gris</Text>
+          <View style={[st.chipWrap, { marginBottom: 4 }]}>
+            {Object.keys(GRAYS).map((g) => (
+              <Chip key={g} ui={ui} active={S.grayName === g} onPress={() => set({ grayName: g })}>{g}</Chip>
+            ))}
+          </View>
+        </View>
+      </Section>
+
+      <Section ui={ui} icon="🛡" title="Protection auditive & temps d'écoute" sub="Vos limites, expliquées simplement">
+        <Text style={{ fontSize: 11, color: ui.g.sub, marginBottom: 10, lineHeight: 16 }}>
+          Ces réglages protègent vos oreilles : plafond de volume, quota d'écoute par jour et créneaux autorisés.
+        </Text>
+        <View style={st.rowBetween}>
+          <Text style={{ fontSize: 13, color: ui.g.txt }}>Écoute aujourd'hui</Text>
+          <Text style={{ fontSize: 13, color: ui.a.light }}>{usedMin} / {L.dailyLimit} min</Text>
+        </View>
+        <View style={[st.progressTrack, { backgroundColor: ui.g.chip }]}>
+          <View style={[st.progressFill, { width: pct + '%', backgroundColor: pct > 80 ? '#c55' : ui.a.mid }]} />
+        </View>
+        <Text style={{ fontSize: 10, color: ui.g.sub, marginTop: 2 }}>
+          Dose 7 jours : {weekly} min — {Math.round((weekly / 2400) * 100)} % de la référence 40 h (ITU-T H.870)
+        </Text>
+        <View style={{ marginTop: 12 }}>
+          <View style={st.rowBetween}>
+            <Text style={{ fontSize: 11, color: ui.g.sub }}>Quota quotidien</Text>
+            <Text style={{ fontSize: 11, color: ui.a.light }}>{L.dailyLimit} min</Text>
+          </View>
+          <Bar ui={ui} min={30} max={480} step={15} value={L.dailyLimit} onChange={(v) => setL({ dailyLimit: v })} />
+        </View>
+        <View style={{ marginTop: 12 }}>
+          <View style={st.rowBetween}>
+            <Text style={{ fontSize: 11, color: ui.g.sub }}>Volume maximal</Text>
+            <Text style={{ fontSize: 11, color: L.maxVolume > 85 ? '#e06666' : ui.a.light }}>{L.maxVolume} %</Text>
+          </View>
+          <Bar ui={ui} min={40} max={100} value={L.maxVolume} color={L.maxVolume > 85 ? '#c55' : null}
+            onChange={(v) => {
+              if (v > 85 && L.maxVolume <= 85) {
+                Alert.alert('Volume maximal élevé', 'Au-delà de 85 %, risque auditif (EN 50332-1/2, ITU-T H.870).', [{ text: "J'ai compris" }]);
+              }
+              setL({ maxVolume: v });
+            }} />
+          <Text style={{ fontSize: 10, color: ui.g.sub, marginTop: 4 }}>
+            {L.maxVolume > 85 ? '⚠ Risque auditif au-delà de 85 %' : 'Seuil recommandé (≤ 85 %) : norme OMS'}
+          </Text>
+        </View>
+        <View style={{ marginTop: 8 }}>
+          <ToggleRow ui={ui} label="Créneaux horaires" desc="Bloque la lecture hors des jours choisis"
+            value={L.scheduleOn} onChange={(v) => setL({ scheduleOn: v })} />
+        </View>
+        {L.scheduleOn && (
+          <View style={[st.grid7, { marginTop: 6 }]}>
+            {DAY_LETTERS.map((d, i) => (
+              <TouchableOpacity key={i} onPress={() => {
+                const days = [...L.days];
+                days[i] = !days[i];
+                setL({ days });
+              }}
+                style={[st.dayBtn, L.days[i] ? { backgroundColor: ui.a.mid } : { borderColor: ui.g.chip, borderWidth: 1 }]}>
+                <Text style={{ fontSize: 11, color: L.days[i] ? ui.a.onAccent : ui.g.sub, fontWeight: L.days[i] ? '600' : '400' }}>{d}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+        <View style={{ marginTop: 8 }}>
+          <ToggleRow ui={ui} label="Verrouiller l'égaliseur" desc="Empêche les changements de preset"
+            value={L.eqLocked}
+            onChange={(v) => (v ? setL({ eqLocked: true }) : requirePin(() => setL({ eqLocked: false })))} />
+          <ToggleRow ui={ui} label="Forcer l'ANC activé" desc="Impossible de le désactiver"
+            value={L.ancLocked}
+            onChange={(v) => (v ? setL({ ancLocked: true }) : requirePin(() => setL({ ancLocked: false })))} />
+          <ToggleRow ui={ui} label="Protéger par PIN" desc="Code à 4 chiffres pour les réglages sensibles"
+            value={L.pinEnabled}
+            onChange={(v) => (v ? requirePin(null, true) : requirePin(() => { if (SecureStore) SecureStore.deleteItemAsync('cc_pin').catch(() => {}); setL({ pinEnabled: false }); }))} />
+        </View>
+      </Section>
+
+      <Section ui={ui} icon="🔗" title="Comptes & musique" sub="Connectez vos services">
+        {ACCOUNTS.map((acc) => {
+          const on = S.accounts.includes(acc.id);
+          return (
+            <View key={acc.id} style={[st.rowBetween, { marginBottom: 8 }]}>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={{ fontSize: 14, color: ui.g.txt }}>{acc.name}</Text>
+                <Text style={{ fontSize: 11, color: ui.g.sub }}>{acc.desc}</Text>
+              </View>
+              <Chip ui={ui} active={on}
+                onPress={() => set({ accounts: on ? S.accounts.filter((x) => x !== acc.id) : [...S.accounts, acc.id] })}>
+                {on ? 'Connecté ✓' : 'Connecter'}
+              </Chip>
+            </View>
+          );
+        })}
+        <Text style={{ fontSize: 10, color: ui.g.sub, lineHeight: 14 }}>
+          Version réelle : OAuth pour YouTube Music & Deezer, SDK Spotify. Les fichiers locaux utilisent expo-document-picker.
+        </Text>
+      </Section>
+
+      <Section ui={ui} icon="⚙" title="Automatisations" sub="Des règles qui travaillent pour vous">
+        {S.automations.map((r, i) => (
+          <ToggleRow key={r.id} ui={ui} label={r.name} desc={r.desc} value={r.on}
+            onChange={(v) => {
+              const a = [...S.automations];
+              a[i] = { ...r, on: v };
+              set({ automations: a });
+            }} />
+        ))}
+      </Section>
+
+      <Section ui={ui} icon="🗑" title="Données" sub="Vie privée : tout est stocké sur le téléphone, aucune télémétrie">
+        <TouchableOpacity onPress={() => set({ onboarded: false })} style={[st.dashedBtn, { borderColor: ui.g.chip, marginBottom: 8 }]}>
+          <Text style={{ fontSize: 13, color: ui.g.txt }}>Revoir les astuces de démarrage</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => setExportOpen(true)} style={[st.dashedBtn, { borderColor: ui.g.chip, marginBottom: 8 }]}>
+          <Text style={{ fontSize: 13, color: ui.g.txt }}>Exporter mes données (RGPD)</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={onReset} style={[st.dashedBtn, { borderColor: '#e06666' }]}>
+          <Text style={{ fontSize: 13, color: '#e06666' }}>Réinitialiser l'application</Text>
+        </TouchableOpacity>
+      </Section>
+
+      <Modal visible={exportOpen} transparent animationType="fade">
+        <View style={st.modalBg}>
+          <View style={[st.modalCard, { backgroundColor: ui.g.c1, borderColor: ui.g.line, maxHeight: '80%' }]}>
+            <Text style={{ fontSize: 15, color: ui.g.txt, marginBottom: 8 }}>Mes données (JSON)</Text>
+            <ScrollView style={{ maxHeight: 340 }}>
+              <Text selectable style={{ fontSize: 10, color: ui.g.sub }}>{exportJson}</Text>
+            </ScrollView>
+            <TouchableOpacity onPress={() => setExportOpen(false)} style={{ marginTop: 10 }}>
+              <Text style={{ fontSize: 13, color: ui.a.mid, textAlign: 'center' }}>Fermer</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+export default function App() {
+  const [ready, setReady] = useState(false);
+  const [S, setS] = useState(DEFAULT_STATE);
+  const [tab, setTab] = useState('casque');
+  const [connected, setConnState] = useState(false);
+  const [deviceName, setDeviceName] = useState(null);
+  const [battery, setBattery] = useState(null);
+  const [player, setPlayerState] = useState({ track: null, playing: false, progress: 0, sleepMin: 0 });
+  const [pinPrompt, setPinPrompt] = useState(null);
+  const [pinInput, setPinInput] = useState('');
+  const bleRef = useRef(null);
+  const stateRef = useRef(S);
+  const contRef = useRef(0);
+  stateRef.current = S;
+
+  const set = useCallback((patch) => {
+    setS((prev) => {
+      const next = typeof patch === 'function' ? patch(prev) : { ...prev, ...patch };
+      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  const setPlayer = useCallback((patch) => {
+    setPlayerState((prev) => (typeof patch === 'function' ? patch(prev) : { ...prev, ...patch }));
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_KEY);
+        if (raw) setS((prev) => ({ ...prev, ...JSON.parse(raw) }));
+      } catch (e) {}
+      setReady(true);
+    })();
+    if (TrackPlayer) {
+      TrackPlayer.setupPlayer().catch(() => {});
+      TrackPlayer.updateOptions({
+        capabilities: ['play', 'pause', 'skipToNext', 'skipToPrevious', 'seekTo', 'stop'],
+        compactCapabilities: ['play', 'pause'],
+      }).catch(() => {});
+    }
+    return () => { if (bleRef.current) { try { bleRef.current.stopDeviceScan(); bleRef.current.destroy(); } catch (e) {} } };
+  }, []);
+
+  const ui = useMemo(() => {
+    const hue = S.accentName === 'Custom' ? S.customHue : (ACCENTS[S.accentName] != null ? ACCENTS[S.accentName] : 45);
+    return { a: buildAccent(hue), g: GRAYS[S.grayName] || GRAYS['Nuit profonde'], accentName: S.accentName };
+  }, [S.accentName, S.customHue, S.grayName]);
+
+  const requirePin = useCallback((cb, isSetting) => {
+    if (isSetting) {
+      if (S.limits.pinEnabled) { Alert.alert('PIN déjà actif'); return; }
+      setPinInput('');
+      setPinPrompt({ mode: 'set', cb: null });
+      return;
+    }
+    if (!S.limits.pinEnabled) { cb(); return; }
+    setPinInput('');
+    setPinPrompt({ mode: 'check', cb });
+  }, [S.limits.pinEnabled]);
+
+  async function confirmPin() {
+    if (pinPrompt.mode === 'set') {
+      if (pinInput.length !== 4) { Alert.alert('Le PIN doit faire 4 chiffres.'); return; }
+      if (SecureStore) {
+        await SecureStore.setItemAsync('cc_pin', pinInput).catch(() => {});
+        set({ limits: { ...S.limits, pinEnabled: true } });
+      } else {
+        set({ limits: { ...S.limits, pinEnabled: true, pinCode: pinInput } });
+      }
+      setPinPrompt(null);
+      Alert.alert('PIN activé', 'Les réglages sensibles demanderont ce code.');
+      return;
+    }
+    let stored = null;
+    if (SecureStore) stored = await SecureStore.getItemAsync('cc_pin').catch(() => null);
+    else stored = S.limits.pinCode;
+    if (pinInput === stored) {
+      const cb = pinPrompt.cb;
+      setPinPrompt(null);
+      if (cb) cb();
+    } else {
+      setPinInput('');
+      Alert.alert('PIN incorrect');
+    }
+  }
+
+  async function play(t) {
+    const L = S.limits;
+    if (L.scheduleOn && !L.days[(new Date().getDay() + 6) % 7]) {
+      Alert.alert('Créneau horaire', 'La lecture est bloquée hors des jours autorisés.');
+      return;
+    }
+    const usedMin = (L.log || {})[todayStr()] || 0;
+    if (L.dailyLimit && usedMin >= L.dailyLimit) {
+      Alert.alert('Quota atteint', "Objectif de " + L.dailyLimit + " min atteint aujourd'hui.");
+      return;
+    }
+    setPlayer({ track: t, playing: true, progress: 0 });
+    if (t.url && TrackPlayer) {
+      try {
+        await TrackPlayer.reset();
+        await TrackPlayer.add({ id: String(t.id), url: t.url, title: t.title, artist: t.artist });
+        await TrackPlayer.setVolume(Math.min(S.volume, S.maxVolume) / 100);
+        await TrackPlayer.play();
+      } catch (e) {}
+    }
+  }
+
+  function togglePlay() {
+    const next = !player.playing;
+    setPlayer({ playing: next });
+    if (player.track && player.track.url && TrackPlayer) {
+      if (next) TrackPlayer.play().catch(() => {});
+      else TrackPlayer.pause().catch(() => {});
+    }
+  }
+
+  function nextTrack() {
+    const list = S.tracks;
+    if (!list.length || !player.track) return;
+    const i = list.findIndex((x) => x.id === player.track.id);
+    play(list[(i + 1) % list.length]);
+  }
+
+  function setConnected(v, name) {
+    setConnState(v);
+    setDeviceName(name);
+    if (!v) {
+      setBattery(null);
+      if (bleRef.current) {
+        try { bleRef.current.destroy(); } catch (e) {}
+        bleRef.current = null;
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (!player.playing) return;
+    const iv = setInterval(() => setPlayer((p) => ({ ...p, progress: (p.progress + 1) % 200 })), 1000);
+    return () => clearInterval(iv);
+  }, [player.playing, setPlayer]);
+
+  useEffect(() => {
+    if (!player.playing) return;
+    const iv = setInterval(() => {
+      const p = stateRef.current;
+      const d = todayStr();
+      const base = (p.limits.log || {})[d] || 0;
+      const min = base + 1;
+      const log = { ...(p.limits.log || {}), [d]: min };
+      const keys = Object.keys(log).sort();
+      while (keys.length > 7) delete log[keys.shift()];
+      setS((prev) => ({ ...prev, limits: { ...prev.limits, log } }));
+      contRef.current += 1;
+      if (p.limits.dailyLimit && min >= p.limits.dailyLimit && base < p.limits.dailyLimit) {
+        Alert.alert('Quota atteint', 'Objectif de ' + p.limits.dailyLimit + ' min atteint (OMS 60/60).');
+        setPlayer({ playing: false });
+        if (TrackPlayer) TrackPlayer.pause().catch(() => {});
+      }
+      if (contRef.current >= 60) {
+        contRef.current = 0;
+        Alert.alert('Pause auditive recommandée', 'Tu écoutes depuis 1 h sans pause. Fais une pause de quelques minutes (OMS / ITU-T H.870).');
+      }
+    }, 60000);
+    return () => clearInterval(iv);
+  }, [player.playing, setPlayer]);
+
+  useEffect(() => {
+    if (!player.sleepMin) return;
+    if (player.sleepMin <= 1) {
+      setPlayer({ sleepMin: 0, playing: false });
+      if (TrackPlayer) TrackPlayer.pause().catch(() => {});
+      return;
+    }
+    const to = setTimeout(() => setPlayer((p) => ({ ...p, sleepMin: p.sleepMin - 1 })), 60000);
+    return () => clearTimeout(to);
+  }, [player.sleepMin, player.playing, setPlayer]);
+
+  useEffect(() => {
+    if (TrackPlayer && player.track && player.track.url) {
+      TrackPlayer.setVolume(Math.min(S.volume, S.maxVolume) / 100).catch(() => {});
+    }
+  }, [S.volume, S.maxVolume, player.track]);
+
+  function resetAll() {
+    Alert.alert('Réinitialiser', 'Effacer réglages, touches et bibliothèque ?', [
+      { text: 'Annuler', style: 'cancel' },
+      { text: 'Effacer', style: 'destructive', onPress: async () => {
+        await AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
+        setS(DEFAULT_STATE);
+        setPlayerState({ track: null, playing: false, progress: 0, sleepMin: 0 });
+      } },
+    ]);
+  }
+
+  if (!ready) return null;
+  if (!S.onboarded) return <Onboarding ui={ui} onDone={() => set({ onboarded: true })} />;
+
+  const screens = {
+    casque: <CasqueScreen ui={ui} connected={connected} setConnected={setConnected} deviceName={deviceName} battery={battery} />,
+    audio: <AudioScreen ui={ui} S={S} set={set} eqLocked={S.limits.eqLocked} />,
+    musique: <MusiqueScreen ui={ui} S={S} set={set} player={player} setPlayer={setPlayer} play={play} togglePlay={togglePlay} nextTrack={nextTrack} />,
+    touches: <TouchesScreen ui={ui} S={S} set={set} requirePin={requirePin} />,
+    reglages: <ReglagesScreen ui={ui} S={S} set={set} requirePin={requirePin} onReset={resetAll} />,
+  };
+
+  const tabs = [
+    { id: 'casque', label: 'Casque', icon: '🎧' },
+    { id: 'audio', label: 'Audio', icon: '🎚' },
+    { id: 'musique', label: 'Musique', icon: '🎵' },
+    { id: 'touches', label: 'Touches', icon: '🎛' },
+    { id: 'reglages', label: 'Réglages', icon: '⚙️' },
+  ];
+
+  return (
+    <View style={[st.root, { backgroundColor: ui.g.bg }]}>
+      <StatusBar barStyle="light-content" />
+      <SafeAreaView style={{ flex: 1 }}>
+        <View style={st.header}>
+          <View>
+            <Text style={[st.logo, { color: ui.a.light }]}>CASQUE CONTROL</Text>
+            <Text style={{ fontSize: 11, color: ui.g.sub }}>
+              {connected ? (deviceName || 'Casque') + ' · Connecté' : 'Casque non connecté'}
+            </Text>
+          </View>
+          <View style={[st.dot, { backgroundColor: connected ? ui.a.light : ui.g.chip }]} />
+        </View>
+
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 150 }}>
+          {screens[tab]}
+        </ScrollView>
+
+        {player.track && (
+          <View style={[st.miniPlayer, { backgroundColor: ui.g.c1, borderColor: ui.a.mid }]}>
+            <View style={[st.miniIcon, { backgroundColor: ui.a.mid }]}>
+              <Text style={{ fontSize: 13, color: ui.a.onAccent }}>♪</Text>
+            </View>
+            <View style={{ flex: 1, marginHorizontal: 10 }}>
+              <Text style={{ fontSize: 12, fontWeight: '500', color: ui.g.txt }} numberOfLines={1}>{player.track.title}</Text>
+              <View style={[st.progressTrackSm, { backgroundColor: ui.g.chip }]}>
+                <View style={[st.progressFillSm, { width: (player.progress / 2) + '%', backgroundColor: ui.a.mid }]} />
+              </View>
+            </View>
+            <TouchableOpacity onPress={togglePlay} accessibilityLabel={player.playing ? 'Pause' : 'Lecture'}>
+              <Text style={{ fontSize: 16, color: ui.a.light, paddingHorizontal: 6 }}>{player.playing ? '❚❚' : '▶'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={nextTrack}>
+              <Text style={{ fontSize: 14, color: ui.g.sub, paddingHorizontal: 6 }}>⏭</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        <View style={[st.tabBar, { backgroundColor: ui.g.c2, borderColor: ui.g.line }]}>
+          {tabs.map((tb) => (
+            <TouchableOpacity key={tb.id} style={st.tabBtn} onPress={() => setTab(tb.id)} accessibilityLabel={'Onglet ' + tb.label}>
+              <Text style={{ fontSize: 17, color: tab === tb.id ? ui.a.light : ui.g.icon }}>{tb.icon}</Text>
+              <Text style={{ fontSize: 10, color: tab === tb.id ? ui.a.light : ui.g.icon }}>{tb.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        <Modal visible={!!pinPrompt} transparent animationType="fade">
+          <View style={st.modalBg}>
+            <View style={[st.modalCard, { backgroundColor: ui.g.c1, borderColor: ui.g.line }]}>
+              <Text style={{ fontSize: 15, color: ui.g.txt, marginBottom: 12 }}>
+                {pinPrompt && pinPrompt.mode === 'set' ? 'Choisis un PIN (4 chiffres)' : 'Entre ton PIN'}
+              </Text>
+              <TextInput
+                value={pinInput}
+                onChangeText={(v) => setPinInput(v.replace(/[^0-9]/g, '').slice(0, 4))}
+                keyboardType="numeric"
+                secureTextEntry
+                style={[st.pinInput, { borderColor: ui.g.chip, color: ui.g.txt }]}
+              />
+              <View style={[st.chipWrap, { justifyContent: 'center', marginTop: 14 }]}>
+                <AccentButton ui={ui} onPress={confirmPin} style={{ paddingHorizontal: 24 }}>
+                  Valider
+                </AccentButton>
+                <TouchableOpacity onPress={() => setPinPrompt(null)} style={{ padding: 12 }}>
+                  <Text style={{ fontSize: 13, color: ui.g.sub }}>Annuler</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      </SafeAreaView>
+    </View>
+  );
+}
+
+const st = StyleSheet.create({
+  root: { flex: 1 },
+  header: { paddingHorizontal: 18, paddingTop: 14, paddingBottom: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  logo: { fontSize: 17, fontWeight: '700', letterSpacing: 2 },
+  dot: { width: 10, height: 10, borderRadius: 5 },
+  card: { borderWidth: 1, borderRadius: 16, padding: 14 },
+  secHead: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
+  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 5 },
+  rowStart: { flexDirection: 'row', alignItems: 'center' },
+  chipWrap: { flexDirection: 'row', flexWrap: 'wrap' },
+  chip: { borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8, marginRight: 6, marginBottom: 6 },
+  accentBtn: { borderRadius: 12, paddingVertical: 12, paddingHorizontal: 16, alignItems: 'center' },
+  iconBox: { width: 42, height: 42, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  pillBtn: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 6 },
+  plusBtn: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  playBtn: { width: 42, height: 42, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  listRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1 },
+  dashedBtn: { borderWidth: 1, borderStyle: 'dashed', borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
+  barTrack: { height: 22, borderRadius: 11, marginTop: 6, justifyContent: 'center' },
+  barFill: { height: 22, borderRadius: 11 },
+  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14, marginBottom: 8 },
+  stepRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 8, marginBottom: 6, borderWidth: 1 },
+  stepIdx: { width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginRight: 8 },
+  addBox: { borderWidth: 1, borderRadius: 12, padding: 10, marginVertical: 10 },
+  grid2: { flexDirection: 'row', flexWrap: 'wrap' },
+  gridBtn: { width: '48%', borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 7, marginRight: '4%', marginBottom: 6 },
+  grid7: { flexDirection: 'row', flexWrap: 'wrap' },
+  swatch: { width: 36, height: 36, borderRadius: 18, marginRight: 8, marginBottom: 8, alignItems: 'center', justifyContent: 'center' },
+  dayBtn: { flex: 1, paddingVertical: 7, borderRadius: 8, alignItems: 'center', marginRight: 4 },
+  progressTrack: { height: 8, borderRadius: 4, overflow: 'hidden', marginVertical: 6 },
+  progressFill: { height: 8, borderRadius: 4 },
+  progressTrackSm: { height: 4, borderRadius: 2, overflow: 'hidden', marginTop: 4 },
+  progressFillSm: { height: 4, borderRadius: 2 },
+  miniPlayer: { position: 'absolute', bottom: 58, left: 12, right: 12, flexDirection: 'row', alignItems: 'center', borderRadius: 16, borderWidth: 1, padding: 10 },
+  miniIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  tabBar: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', borderTopWidth: 1, paddingTop: 8, paddingBottom: 10 },
+  tabBtn: { flex: 1, alignItems: 'center', paddingVertical: 6 },
+  obDot: { width: 8, height: 8, borderRadius: 4, marginHorizontal: 4 },
+  modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', alignItems: 'center', justifyContent: 'center', padding: 24 },
+  modalCard: { borderRadius: 16, borderWidth: 1, padding: 20, width: '100%', maxWidth: 340 },
+  pinInput: { borderWidth: 1, borderRadius: 10, padding: 10, fontSize: 22, textAlign: 'center', letterSpacing: 8 },
+});
