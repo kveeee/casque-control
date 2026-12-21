@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   SafeAreaView, View, Text, ScrollView, TouchableOpacity, Switch,
-  Modal, Alert, StyleSheet, StatusBar, Platform, PermissionsAndroid, PanResponder, TextInput,
+  Modal, Alert, StyleSheet, StatusBar, Platform, PermissionsAndroid, PanResponder, TextInput, useColorScheme,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -47,6 +47,7 @@ const GRAYS = {
   'Nuit profonde': { bg: '#070606', c1: '#14120f', c2: '#0d0c0a', line: '#26211a', txt: '#e9e2d4', sub: '#8a8070', icon: '#57503f', soft: '#1c1812', chip: '#3a3122' },
   'Graphite': { bg: '#0c0d0f', c1: '#181a1d', c2: '#101214', line: '#2a2d32', txt: '#e8eaed', sub: '#9aa0a6', icon: '#5f646b', soft: '#1d2023', chip: '#34383e' },
   'Pierre claire': { bg: '#121314', c1: '#1f2123', c2: '#171819', line: '#33363a', txt: '#f0ede8', sub: '#a8a29a', icon: '#6b665e', soft: '#242628', chip: '#3c3f43' },
+  'Porcelaine': { bg: '#f6f4ef', c1: '#ffffff', c2: '#efebe2', line: '#ddd6c8', txt: '#1c1a16', sub: '#6b645a', icon: '#a89f8f', soft: '#f0ece3', chip: '#e0d9cb' },
 };
 function buildAccent(hue) {
   return {
@@ -96,6 +97,7 @@ const initialTracks = [
   { id: 6, title: 'Ocean Breeze', artist: 'Marlow', mood: 'Détente', fav: false, src: 'local' },
   { id: 7, title: 'Grind Mode', artist: 'Torq', mood: 'Motivation', fav: false, src: 'local' },
 ];
+initialTracks.forEach((t) => { t.demo = true; });
 const defaultBindings = [
   { id: 'b1', side: 'Droit', gesture: 'Double-tap', holdMs: 800, repeat: 1, steps: [{ type: 'action', name: 'Lecture / Pause' }] },
   { id: 'b2', side: 'Droit', gesture: 'Triple-tap', holdMs: 800, repeat: 1, steps: [{ type: 'action', name: 'Piste suivante' }] },
@@ -106,10 +108,10 @@ const stepLabel = (s) => (s.type === 'delay' ? 'Attendre ' + s.s + ' s' : s.name
 const gestureName = (b) => (b.gesture === 'Appui long' ? 'Appui long ' + b.holdMs / 1000 + ' s' : b.gesture);
 
 const DEFAULT_STATE = {
-  onboarded: false,
   accentName: 'Or',
   customHue: 45,
   grayName: 'Nuit profonde',
+  themeAuto: false,
   eq: [0, 0, 0, 0, 0, 0],
   preset: 'Flat',
   volume: 60,
@@ -249,38 +251,6 @@ function ToggleRow({ ui, label, desc, value, onChange, disabled }) {
   );
 }
 
-const OB_TIPS = [
-  { icon: '🎧', title: 'Bienvenue sur Casque Control', text: "Ton casque, tes règles : touches, égaliseur, ANC et musique par moods, tout au même endroit." },
-  { icon: '🛡', title: 'Tes oreilles, protégées', text: 'Plafond de volume à 85 % et quota quotidien activés par défaut (EN 50332, OMS 60/60). Tout se règle dans Réglages.' },
-  { icon: '🎵', title: 'Musique par mood', text: 'Détente, Motivation, Focus… Importe tes MP3/FLAC puis touche un mood : le mix démarre.' },
-];
-
-function Onboarding({ ui, onDone }) {
-  const [step, setStep] = useState(0);
-  const t = OB_TIPS[step];
-  return (
-    <View style={[st.root, { backgroundColor: ui.g.bg }]}>
-      <StatusBar barStyle="light-content" />
-      <SafeAreaView style={{ flex: 1, justifyContent: 'center', padding: 24 }}>
-        <Text style={{ fontSize: 46, textAlign: 'center', marginBottom: 18 }}>{t.icon}</Text>
-        <Text style={{ fontSize: 20, fontWeight: '700', color: ui.a.light, textAlign: 'center', marginBottom: 10, letterSpacing: 1 }}>{t.title}</Text>
-        <Text style={{ fontSize: 14, color: ui.g.sub, textAlign: 'center', lineHeight: 22, marginBottom: 30 }}>{t.text}</Text>
-        <View style={{ flexDirection: 'row', justifyContent: 'center', marginBottom: 26 }}>
-          {OB_TIPS.map((_, i) => (
-            <View key={i} style={[st.obDot, i === step ? { backgroundColor: ui.a.mid } : { backgroundColor: ui.g.chip }]} />
-          ))}
-        </View>
-        <AccentButton ui={ui} onPress={() => (step < OB_TIPS.length - 1 ? setStep(step + 1) : onDone())}>
-          {step < OB_TIPS.length - 1 ? 'Suivant' : "C'est parti"}
-        </AccentButton>
-        <TouchableOpacity onPress={onDone} style={{ paddingVertical: 14 }}>
-          <Text style={{ fontSize: 12, color: ui.g.sub, textAlign: 'center' }}>Passer</Text>
-        </TouchableOpacity>
-      </SafeAreaView>
-    </View>
-  );
-}
-
 function CasqueScreen({ ui, connected, setConnected, deviceName, battery }) {
   const [devices, setDevices] = useState([]);
   const [scanning, setScanning] = useState(false);
@@ -318,7 +288,7 @@ function CasqueScreen({ ui, connected, setConnected, deviceName, battery }) {
       if (!bleRef.current) bleRef.current = new BleManager();
       bleRef.current.startDeviceScan(null, null, (error, device) => {
         if (error) { setScanning(false); return; }
-        if (device && device.name) {
+        if (device && (device.name || device.localName)) {
           setDevices((prev) => (prev.find((d) => d.id === device.id) ? prev : [...prev, device]));
         }
       });
@@ -390,7 +360,7 @@ function CasqueScreen({ ui, connected, setConnected, deviceName, battery }) {
           <Text style={{ fontSize: 12, color: ui.g.sub, marginBottom: 6 }}>Appareils détectés</Text>
           {devices.map((d) => (
             <TouchableOpacity key={d.id} style={[st.listRow, { borderBottomColor: ui.g.line }]} onPress={() => connect(d)}>
-              <Text style={{ flex: 1, fontSize: 13, color: ui.g.txt }}>{d.name}</Text>
+              <Text style={{ flex: 1, fontSize: 13, color: ui.g.txt }}>{d.name || d.localName || 'Appareil sans nom'}</Text>
               <Text style={{ fontSize: 12, color: ui.a.mid }}>Connecter →</Text>
             </TouchableOpacity>
           ))}
@@ -398,8 +368,17 @@ function CasqueScreen({ ui, connected, setConnected, deviceName, battery }) {
       )}
 
       {connected && (
+        <Card ui={ui} style={{ marginBottom: 12 }}>
+          <Text style={{ fontSize: 13, fontWeight: '600', color: ui.g.txt, marginBottom: 6 }}>Ce que ton casque permet</Text>
+          <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18 }}>
+            ✓ Son et boutons du casque (standard){'\n'}✓ Batterie (si l'appareil l'expose){'\n'}✗ Réglages constructeur (ANC, gestes) — bientôt
+          </Text>
+        </Card>
+      )}
+
+      {connected && (
         <View>
-          <Section ui={ui} icon="⚡" title="Qualité audio" sub="Codec Bluetooth utilisé">
+          <Section ui={ui} icon="⚡" title="Qualité audio" sub="Choix du codec — bientôt (géré par le téléphone pour l'instant)">
             <View style={st.chipWrap}>
               {CODECS.map((c) => (
                 <Chip key={c} ui={ui} active={codec === c} onPress={() => setCodec(c)}>{c}</Chip>
@@ -411,9 +390,9 @@ function CasqueScreen({ ui, connected, setConnected, deviceName, battery }) {
           </Section>
 
           <Section ui={ui} icon="🎮" title="Fonctions avancées">
-            <ToggleRow ui={ui} label="Mode jeu (latence réduite)" desc="Synchronisation audio/vidéo optimisée" value={gameMode} onChange={setGameMode} />
-            <ToggleRow ui={ui} label="Détection de port" desc="Pause automatique quand vous retirez le casque" value={wear} onChange={setWear} />
-            <ToggleRow ui={ui} label="Connexion multipoint" desc="Téléphone + PC en même temps" value={multipoint} onChange={setMultipoint} />
+            <ToggleRow ui={ui} label="Mode jeu (latence réduite)" desc="Synchronisation audio/vidéo optimisée — bientôt" value={gameMode} onChange={setGameMode} />
+            <ToggleRow ui={ui} label="Détection de port" desc="Pause automatique quand vous retirez le casque — bientôt" value={wear} onChange={setWear} />
+            <ToggleRow ui={ui} label="Connexion multipoint" desc="Téléphone + PC en même temps — bientôt" value={multipoint} onChange={setMultipoint} />
           </Section>
 
           <Section ui={ui} icon="📍" title="Retrouver mes écouteurs">
@@ -421,7 +400,7 @@ function CasqueScreen({ ui, connected, setConnected, deviceName, battery }) {
               onPress={() => { setBip(true); setTimeout(() => setBip(false), 2500); }}
               style={[st.dashedBtn, { borderColor: ui.g.chip, backgroundColor: bip ? ui.a.glow : 'transparent' }]}
             >
-              <Text style={{ fontSize: 13, color: ui.g.sub }}>🔊 Faire sonner les écouteurs</Text>
+              <Text style={{ fontSize: 13, color: ui.g.sub }}>🔊 Faire sonner les écouteurs (bientôt)</Text>
             </TouchableOpacity>
           </Section>
         </View>
@@ -642,7 +621,7 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
               <View style={{ flex: 1, marginLeft: 10 }}>
                 <Text style={{ fontSize: 14, fontWeight: '500', color: ui.g.txt }} numberOfLines={1}>{t.title}</Text>
                 <Text style={{ fontSize: 11, color: ui.g.sub }} numberOfLines={1}>
-                  {t.artist} · {MOODS[t.mood]} {t.mood}{t.url ? ' · 📁' : ''}
+                  {t.artist} · {MOODS[t.mood]} {t.mood}{t.url ? ' · 📁' : ''}{t.demo ? ' · 🔇 démo' : ''}
                 </Text>
               </View>
               <TouchableOpacity onPress={() => set({ tracks: S.tracks.map((x) => (x.id === t.id ? { ...x, fav: !x.fav } : x)) })}>
@@ -743,7 +722,7 @@ function TouchesScreen({ ui, S, set, requirePin }) {
   return (
     <Modal visible={true} animationType="slide">
       <SafeAreaView style={{ flex: 1, backgroundColor: ui.g.bg }}>
-        <StatusBar barStyle="light-content" />
+        <StatusBar barStyle={ui.dark ? 'light-content' : 'dark-content'} />
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
           <Text style={{ fontSize: 16, fontWeight: '700', color: ui.g.txt, marginBottom: 12 }}>Programmer la touche</Text>
 
@@ -880,6 +859,8 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset }) {
               <Chip key={g} ui={ui} active={S.grayName === g} onPress={() => set({ grayName: g })}>{g}</Chip>
             ))}
           </View>
+          <ToggleRow ui={ui} label="Suivre le thème du système" desc="Mode clair automatique si ton téléphone est en mode clair"
+            value={S.themeAuto} onChange={(v) => set({ themeAuto: v })} />
         </View>
       </Section>
 
@@ -984,9 +965,6 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset }) {
       </Section>
 
       <Section ui={ui} icon="🗑" title="Données" sub="Vie privée : tout est stocké sur le téléphone, aucune télémétrie">
-        <TouchableOpacity onPress={() => set({ onboarded: false })} style={[st.dashedBtn, { borderColor: ui.g.chip, marginBottom: 8 }]}>
-          <Text style={{ fontSize: 13, color: ui.g.txt }}>Revoir les astuces de démarrage</Text>
-        </TouchableOpacity>
         <TouchableOpacity onPress={() => setExportOpen(true)} style={[st.dashedBtn, { borderColor: ui.g.chip, marginBottom: 8 }]}>
           <Text style={{ fontSize: 13, color: ui.g.txt }}>Exporter mes données (RGPD)</Text>
         </TouchableOpacity>
@@ -1057,10 +1035,12 @@ export default function App() {
     return () => { if (bleRef.current) { try { bleRef.current.stopDeviceScan(); bleRef.current.destroy(); } catch (e) {} } };
   }, []);
 
+  const scheme = useColorScheme();
   const ui = useMemo(() => {
     const hue = S.accentName === 'Custom' ? S.customHue : (ACCENTS[S.accentName] != null ? ACCENTS[S.accentName] : 45);
-    return { a: buildAccent(hue), g: GRAYS[S.grayName] || GRAYS['Nuit profonde'], accentName: S.accentName };
-  }, [S.accentName, S.customHue, S.grayName]);
+    const grayName = S.themeAuto && scheme === 'light' ? 'Porcelaine' : S.grayName;
+    return { a: buildAccent(hue), g: GRAYS[grayName] || GRAYS['Nuit profonde'], accentName: S.accentName, dark: grayName !== 'Porcelaine' };
+  }, [S.accentName, S.customHue, S.grayName, S.themeAuto, scheme]);
 
   const requirePin = useCallback((cb, isSetting) => {
     if (isSetting) {
@@ -1152,9 +1132,17 @@ export default function App() {
 
   useEffect(() => {
     if (!player.playing) return;
-    const iv = setInterval(() => setPlayer((p) => ({ ...p, progress: (p.progress + 1) % 200 })), 1000);
+    const iv = setInterval(() => {
+      if (player.track && player.track.url && TrackPlayer && TrackPlayer.getProgress) {
+        TrackPlayer.getProgress().then((pr) => {
+          if (pr && pr.duration > 0) setPlayer({ progress: Math.round((pr.position / pr.duration) * 100) });
+        }).catch(() => {});
+      } else {
+        setPlayer((p) => ({ ...p, progress: (p.progress + 1) % 100 }));
+      }
+    }, 1000);
     return () => clearInterval(iv);
-  }, [player.playing, setPlayer]);
+  }, [player.playing, player.track, setPlayer]);
 
   useEffect(() => {
     if (!player.playing) return;
@@ -1210,7 +1198,6 @@ export default function App() {
   }
 
   if (!ready) return null;
-  if (!S.onboarded) return <Onboarding ui={ui} onDone={() => set({ onboarded: true })} />;
 
   const screens = {
     casque: <CasqueScreen ui={ui} connected={connected} setConnected={setConnected} deviceName={deviceName} battery={battery} />,
@@ -1230,7 +1217,7 @@ export default function App() {
 
   return (
     <View style={[st.root, { backgroundColor: ui.g.bg }]}>
-      <StatusBar barStyle="light-content" />
+      <StatusBar barStyle={ui.dark ? 'light-content' : 'dark-content'} />
       <SafeAreaView style={{ flex: 1 }}>
         <View style={st.header}>
           <View>
@@ -1254,7 +1241,7 @@ export default function App() {
             <View style={{ flex: 1, marginHorizontal: 10 }}>
               <Text style={{ fontSize: 12, fontWeight: '500', color: ui.g.txt }} numberOfLines={1}>{player.track.title}</Text>
               <View style={[st.progressTrackSm, { backgroundColor: ui.g.chip }]}>
-                <View style={[st.progressFillSm, { width: (player.progress / 2) + '%', backgroundColor: ui.a.mid }]} />
+                <View style={[st.progressFillSm, { width: player.progress + '%', backgroundColor: ui.a.mid }]} />
               </View>
             </View>
             <TouchableOpacity onPress={togglePlay} accessibilityLabel={player.playing ? 'Pause' : 'Lecture'}>
@@ -1341,7 +1328,6 @@ const st = StyleSheet.create({
   miniIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   tabBar: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', borderTopWidth: 1, paddingTop: 8, paddingBottom: 10 },
   tabBtn: { flex: 1, alignItems: 'center', paddingVertical: 6 },
-  obDot: { width: 8, height: 8, borderRadius: 4, marginHorizontal: 4 },
   modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', alignItems: 'center', justifyContent: 'center', padding: 24 },
   modalCard: { borderRadius: 16, borderWidth: 1, padding: 20, width: '100%', maxWidth: 340 },
   pinInput: { borderWidth: 1, borderRadius: 10, padding: 10, fontSize: 22, textAlign: 'center', letterSpacing: 8 },

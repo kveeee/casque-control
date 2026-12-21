@@ -2,10 +2,16 @@
   "expo": {
     "name": "Casque Control",
     "slug": "casque-control",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#0a0908",
+    "backgroundColor": "#070606",
+    "icon": "./icon.png",
+    "splash": {
+      "image": "./splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#070606"
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.yvngkvee.casquecontrol",
@@ -17,6 +23,10 @@
     },
     "android": {
       "package": "com.yvngkvee.casquecontrol",
+      "adaptiveIcon": {
+        "foregroundImage": "./adaptive-icon.png",
+        "backgroundColor": "#070606"
+      },
       "permissions": [
         "BLUETOOTH_SCAN",
         "BLUETOOTH_CONNECT",
