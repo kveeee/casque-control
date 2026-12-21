@@ -18,7 +18,9 @@
       "infoPlist": {
         "NSBluetoothAlwaysUsageDescription": "Découvrir et piloter votre casque Bluetooth.",
         "NSBluetoothPeripheralUsageDescription": "Découvrir et piloter votre casque Bluetooth.",
-        "UIBackgroundModes": ["audio"]
+        "UIBackgroundModes": [
+          "audio"
+        ]
       }
     },
     "android": {
@@ -30,7 +32,6 @@
       "permissions": [
         "BLUETOOTH_SCAN",
         "BLUETOOTH_CONNECT",
-        "ACCESS_FINE_LOCATION",
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "WAKE_LOCK",
@@ -39,8 +40,13 @@
       "allowBackup": false
     },
     "plugins": [
-      ["expo-av"],
-      ["expo-document-picker"]
+      "./plugins/withNeverForLocation",
+      [
+        "expo-av"
+      ],
+      [
+        "expo-document-picker"
+      ]
     ]
   }
 }

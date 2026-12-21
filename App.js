@@ -40,7 +40,7 @@ function hsla(h, s, l, a) {
 }
 
 const ACCENTS = {
-  'Or': 45, 'Ambre': 30, 'Rubis': 350, 'Violet': 270,
+  'Rouge': 0, 'Or': 45, 'Ambre': 30, 'Rubis': 350, 'Violet': 270,
   'Saphir': 220, 'Cyan': 190, 'Émeraude': 155,
 };
 const GRAYS = {
@@ -108,7 +108,7 @@ const stepLabel = (s) => (s.type === 'delay' ? 'Attendre ' + s.s + ' s' : s.name
 const gestureName = (b) => (b.gesture === 'Appui long' ? 'Appui long ' + b.holdMs / 1000 + ' s' : b.gesture);
 
 const DEFAULT_STATE = {
-  accentName: 'Or',
+  accentName: 'Rouge',
   customHue: 45,
   grayName: 'Nuit profonde',
   themeAuto: false,
@@ -267,7 +267,6 @@ function CasqueScreen({ ui, connected, setConnected, deviceName, battery }) {
       await PermissionsAndroid.requestMultiple([
         PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN,
         PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT,
-        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
       ]);
     } catch (e) {}
   }
