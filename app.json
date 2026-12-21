@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "Casque Control",
+    "name": "Déclic",
     "slug": "casque-control",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#070606",
@@ -10,7 +10,7 @@
     "splash": {
       "image": "./splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#070606"
+      "backgroundColor": "#f5f6f8"
     },
     "ios": {
       "supportsTablet": true,
