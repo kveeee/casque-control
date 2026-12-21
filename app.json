@@ -42,9 +42,6 @@
     "plugins": [
       "./plugins/withNeverForLocation",
       [
-        "expo-av"
-      ],
-      [
         "expo-document-picker"
       ]
     ]
