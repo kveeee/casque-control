@@ -31,12 +31,13 @@ jobs:
 
       - name: Kotlin 1.9.25 (requis par Compose 1.5.15)
         run: |
+          sed -i 's/kotlinVersion = "1.9.24"/kotlinVersion = "1.9.25"/' android/build.gradle
+          grep -rn 'kotlinVersion' android/build.gradle
           if grep -q '^kotlinVersion=' android/gradle.properties; then
             sed -i 's/^kotlinVersion=.*/kotlinVersion=1.9.25/' android/gradle.properties
           else
             echo 'kotlinVersion=1.9.25' >> android/gradle.properties
           fi
-          grep kotlinVersion android/gradle.properties
 
       - name: Compiler l'APK
         run: |
