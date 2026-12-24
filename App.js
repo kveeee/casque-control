@@ -1597,12 +1597,14 @@ export default function App() {
       // Nettoie les titres importes qui sont des noms de fichiers
       const clean = (s) => String(s || '')
         .replace(/\.[a-z0-9]{2,4}$/i, '')
+        .replace(/\d{4}[-_.]\d{1,2}[-_.]\d{1,2}/g, ' ')
         .replace(/_+/g, ' ')
-        .replace(/^\s*(track|piste|audio)[\s\-_.]*\d{1,3}\b/i, '')
+        .replace(/^\s*(track|piste|audio)[\s\-_.]*(\d{1,3})\b/i, '')
+        .replace(/^\s*\d{1,3}[\s\-_.]+/, '')
         .replace(/\b(?:19|20)\d{2,6}\b/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
-      const title = clean(t.title);
+      const title = clean(t.title) || String(t.title).replace(/\.[a-z0-9]{2,4}$/i, '').trim();
       const artist = clean(t.artist);
       if (!title) return null;
       const q = encodeURIComponent(((artist ? artist + ' ' : '') + title).slice(0, 80));
@@ -1622,7 +1624,7 @@ export default function App() {
       const res = await DocumentPicker.getDocumentAsync({ type: 'image/*', copyToCacheDirectory: true });
       const a = res && res.assets && res.assets[0];
       if (!a) return;
-      const dest = FileSystem.cacheDirectory + 'declic-pochette-' + String(player.track.id) + '.img';
+      const dest = FileSystem.cacheDirectory + 'declic-pochette-' + String(player.track.id) + '-' + Date.now() + '.img';
       await FileSystem.copyAsync({ from: a.uri, to: dest });
       set({ tracks: (S.tracks || []).map((x) => (String(x.id) === String(player.track.id) ? { ...x, coverUri: dest } : x)) });
       setPlayer((p) => ({ ...p, track: { ...p.track, coverUri: dest } }));
