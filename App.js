@@ -275,10 +275,16 @@ function MatRow({ ui, status, icon, title, desc }) {
 
 // En-tete de page commun : meme structure visuelle sur tous les onglets
 // (echelle d'espacement contrainte : 4 / 8 / 12 / 14 / 16 - Refactoring UI)
-function PageHead({ ui, icon, title, sub }) {
+function PageHead({ ui, icon, title, sub, onBack }) {
   return (
     <View style={{ marginBottom: 14 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        {onBack ? (
+          <TouchableOpacity onPress={onBack} accessibilityLabel="Retour"
+            style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', marginLeft: -12, marginRight: 0 }}>
+            <Text style={{ fontSize: 26, color: ui.g.txt, marginTop: -4 }}>{'\u2039'}</Text>
+          </TouchableOpacity>
+        ) : null}
         <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: ui.g.soft, borderWidth: 1, borderColor: ui.g.chip, alignItems: 'center', justifyContent: 'center', marginRight: 10 }}>
           <Text style={{ fontSize: 16 }}>{icon}</Text>
         </View>
@@ -401,7 +407,7 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
   );
 }
 
-function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr }) {
+function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, onBack }) {
   const applyPreset = (name) => {
     set({ preset: name, eq: [...PRESETS[name]] });
     if (applyEq) setTimeout(applyEq, 80);
@@ -415,6 +421,7 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr })
   const effVolume = Math.min(S.volume, S.maxVolume);
   return (
     <View>
+      <PageHead ui={ui} icon="🎚" title="Son & égaliseur" sub="Préréglages et égaliseur du téléphone" onBack={onBack} />
       <Card ui={ui} style={{ marginBottom: 12 }}>
         <View style={st.rowBetween}>
           <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>Égaliseur</Text>
@@ -779,7 +786,7 @@ function PlayerScreen({ ui, player, onClose, togglePlay, nextTrack, prevTrack, s
   );
 }
 
-function TouchesScreen({ ui, S, set, requirePin }) {
+function TouchesScreen({ ui, S, set, requirePin, onBack }) {
   const [draft, setDraft] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
   const [editIdx, setEditIdx] = useState(null);
@@ -801,6 +808,7 @@ function TouchesScreen({ ui, S, set, requirePin }) {
   if (!draft) {
     return (
       <View>
+        <PageHead ui={ui} icon="👡" title="Touches" sub="Gestes et raccourcis configurables" onBack={onBack} />
         <Card ui={ui} style={{ marginBottom: 12 }}>
           <Text style={{ fontSize: 12, color: ui.g.sub }}>
             <Text style={{ color: ui.g.txt, fontWeight: '600' }}>Studio de programmation.</Text> Composez le geste, puis une séquence d'actions (macro) avec délais et répétitions.
@@ -856,7 +864,7 @@ function TouchesScreen({ ui, S, set, requirePin }) {
   };
 
   return (
-    <Modal visible={true} animationType="slide">
+    <Modal visible={true} animationType="slide" onRequestClose={closeEditor}>
       <SafeAreaView style={{ flex: 1, backgroundColor: ui.g.bg }}>
         <StatusBar barStyle={ui.dark ? 'light-content' : 'dark-content'} />
         <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
@@ -1014,7 +1022,6 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
   return (
     <View>
       <PageHead ui={ui} icon="⚙️" title="Réglages" sub="Protection auditive, thème et données" />
-      <PageHead ui={ui} icon="☝️" title="Touches" sub="Gestes et raccourcis configurables" />
       <Section ui={ui} icon="🎨" title="Apparence" sub="Couleur d'accent et nuances de gris">
         <Text style={{ fontSize: 11, color: ui.g.sub, marginBottom: 6 }}>Couleur d'accent</Text>
         <View style={[st.grid7, { marginBottom: 10 }]}>
@@ -1261,6 +1268,18 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [S, setS] = useState(DEFAULT_STATE);
   const [tab, setTab] = useState('appareil');
+  const tabHistRef = useRef([]);
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const openTab = useCallback((t) => {
+    if (t === tabRef.current) return;
+    tabHistRef.current = tabHistRef.current.concat(tabRef.current).slice(-10);
+    setTab(t);
+  }, []);
+  const goBackTab = useCallback(() => {
+    const prev = tabHistRef.current.pop();
+    setTab(prev || 'accueil');
+  }, []);
   const [connected, setConnState] = useState(false);
   const [deviceName, setDeviceName] = useState(null);
   const [battery, setBattery] = useState(null);
@@ -1628,11 +1647,11 @@ export default function App() {
       if (playerFull) { setPlayerFull(false); return true; }
       if (drawerOpen) { setDrawerOpen(false); return true; }
       if (pinPrompt) { setPinPrompt(null); return true; }
-      if (tab !== 'accueil') { setTab('accueil'); return true; }
+      if (tab !== 'accueil' || tabHistRef.current.length) { goBackTab(); return true; }
       return false;
     });
     return () => sub.remove();
-  }, [playerFull, drawerOpen, pinPrompt, tab]);
+  }, [playerFull, drawerOpen, pinPrompt, tab, goBackTab]);
 
   useEffect(() => {
     if (!player.sleepMin) return;
@@ -1763,12 +1782,12 @@ export default function App() {
   if (!ready) return null;
 
   const screens = {
-    accueil: <AccueilScreen ui={ui} S={S} connected={connected} deviceName={deviceName} openTab={setTab} play={play} />,
-    appareil: <AppareilScreen ui={ui} connected={connected} deviceName={deviceName} outputs={outputs} refresh={refreshCasque} busy={casqueBusy} openTab={setTab} />,
-    audio: <AudioScreen ui={ui} S={S} set={set} eqLocked={S.limits.eqLocked} eqInfo={eqInfo} applyEq={applyEq} eqStatus={eqStatus} eqErr={eqErr} />,
-    musique: <MusiqueScreen ui={ui} S={S} set={set} player={player} setPlayer={setPlayer} play={play} togglePlay={togglePlay} nextTrack={nextTrack} prevTrack={prevTrack} seekBy={seekBy} seekTo={seekTo} openPlayer={openPlayer} onOpenAudio={() => setTab('audio')} />,
-    touches: <TouchesScreen ui={ui} S={S} set={set} requirePin={requirePin} />,
-    reglages: <ReglagesScreen ui={ui} S={S} set={set} requirePin={requirePin} onReset={resetAll} openTab={setTab} />,
+    accueil: <AccueilScreen ui={ui} S={S} connected={connected} deviceName={deviceName} openTab={openTab} play={play} />,
+    appareil: <AppareilScreen ui={ui} connected={connected} deviceName={deviceName} outputs={outputs} refresh={refreshCasque} busy={casqueBusy} openTab={openTab} />,
+    audio: <AudioScreen ui={ui} S={S} set={set} eqLocked={S.limits.eqLocked} eqInfo={eqInfo} applyEq={applyEq} eqStatus={eqStatus} eqErr={eqErr} onBack={goBackTab} />,
+    musique: <MusiqueScreen ui={ui} S={S} set={set} player={player} setPlayer={setPlayer} play={play} togglePlay={togglePlay} nextTrack={nextTrack} prevTrack={prevTrack} seekBy={seekBy} seekTo={seekTo} openPlayer={openPlayer} onOpenAudio={() => openTab('audio')} />,
+    touches: <TouchesScreen ui={ui} S={S} set={set} requirePin={requirePin} onBack={goBackTab} />,
+    reglages: <ReglagesScreen ui={ui} S={S} set={set} requirePin={requirePin} onReset={resetAll} openTab={openTab} />,
   };
 
   const tabs = [
@@ -1858,7 +1877,7 @@ export default function App() {
 
         <View style={[st.tabBar, { backgroundColor: ui.g.c2, borderColor: ui.g.line }]}>
           {tabs.map((tb) => (
-            <TouchableOpacity key={tb.id} style={st.tabBtn} onPress={() => setTab(tb.id)} accessibilityLabel={'Onglet ' + tb.label}>
+            <TouchableOpacity key={tb.id} style={st.tabBtn} onPress={() => openTab(tb.id)} accessibilityLabel={'Onglet ' + tb.label}>
               <Text style={{ fontSize: 17, color: tab === tb.id ? ui.a.text : ui.g.icon }}>{tb.icon}</Text>
               <Text style={{ fontSize: 10, color: tab === tb.id ? ui.a.text : ui.g.icon }}>{tb.label}</Text>
             </TouchableOpacity>
@@ -1881,7 +1900,7 @@ export default function App() {
                 { id: 'touches', icon: '🎛', label: 'Touches' },
                 { id: 'reglages', icon: '⚙️', label: 'Réglages' },
               ].map((it) => (
-                <TouchableOpacity key={it.id} onPress={() => { setDrawerOpen(false); setTab(it.id); }}
+                <TouchableOpacity key={it.id} onPress={() => { setDrawerOpen(false); openTab(it.id); }}
                   style={[st.rowBetween, { paddingVertical: 10 }]}>
                   <Text style={{ fontSize: 14, color: tab === it.id ? ui.a.text : ui.g.txt }}>{it.icon}  {it.label}</Text>
                   <Text style={{ color: ui.g.sub, fontSize: 16 }}>›</Text>
