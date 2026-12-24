@@ -26,13 +26,13 @@ if (TrackPlayer && TrackPlayer.registerPlaybackService) {
   TrackPlayer.registerPlaybackService(() => async (data) => {
     const ev = data && data.type;
     try {
-      if (ev === 'play') await TrackPlayer.play();
-      else if (ev === 'pause') await TrackPlayer.pause();
-      else if (ev === 'skipToNext') await TrackPlayer.skipToNext();
-      else if (ev === 'skipToPrevious') await TrackPlayer.skipToPrevious();
-      else if (ev === 'seek') await TrackPlayer.seekTo(data.position);
-      else if (ev === 'stop') await TrackPlayer.reset();
-      else if (ev === 'setVolume') await TrackPlayer.setVolume(data.volume);
+      if (ev === 'remote-play' || ev === 'play') await TrackPlayer.play();
+      else if (ev === 'remote-pause' || ev === 'pause') await TrackPlayer.pause();
+      else if (ev === 'remote-next' || ev === 'skipToNext') await TrackPlayer.skipToNext();
+      else if (ev === 'remote-previous' || ev === 'skipToPrevious') await TrackPlayer.skipToPrevious();
+      else if (ev === 'remote-seek' || ev === 'seek') await TrackPlayer.seekTo(data.position);
+      else if (ev === 'remote-stop' || ev === 'stop') await TrackPlayer.reset();
+      else if (ev === 'remote-set-volume' || ev === 'setVolume') await TrackPlayer.setVolume(data.volume);
     } catch (e) {}
   });
 }
@@ -385,7 +385,7 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
   );
 }
 
-function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus }) {
+function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr }) {
   const applyPreset = (name) => {
     set({ preset: name, eq: [...PRESETS[name]] });
     if (applyEq) setTimeout(applyEq, 80);
@@ -416,7 +416,7 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus }) {
         <ToggleRow ui={ui} label="Activer l'égaliseur" desc="S'applique au son lu par Déclic (moteur audio natif)"
           value={S.eqOn} onChange={(v) => set({ eqOn: v })} />
         {eqStatus === 'indisponible' ? (
-          <Text style={{ fontSize: 11, color: ui.g.sub, lineHeight: 16, marginTop: 6 }}>Égaliseur natif indisponible sur cet appareil (moteur audio non accessible). Le son reste lu normalement — ce n'est pas un réglage cassé.</Text>
+          <Text style={{ fontSize: 11, color: ui.g.sub, lineHeight: 16, marginTop: 6 }}>L’égaliseur agit sur le téléphone (moteur audio de Déclic), pas sur le casque — tu as raison. Il n’a pas pu s’activer ici. Détail technique : {eqErr || 'moteur audio non accessible'}. Le son reste lu normalement.</Text>
         ) : null}
         {EQ_BANDS.map((band, i) => (
           <View key={band} style={{ marginBottom: 10 }}>
@@ -447,6 +447,7 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus }) {
               );
             }
             set({ volume: v });
+            if (TrackPlayer && TrackPlayer.setVolume) TrackPlayer.setVolume(Math.min(v, S.maxVolume) / 100).catch(() => {});
           }} />
         <Text style={{ fontSize: 10, color: ui.g.sub, marginTop: 6 }}>
           Plafond maximal : {S.maxVolume} % (modifiable dans Réglages)
@@ -507,25 +508,6 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
   return (
     <View>
       <PageHead ui={ui} icon="🎵" title="Musique" sub="Ta bibliothèque locale — moods, files et lecture" />
-      <Card ui={ui} style={{ marginBottom: 12, borderColor: ui.a.mid }}>
-        <Text style={{ fontSize: 11, color: ui.g.sub, textAlign: 'center', marginBottom: 8 }}>Mood du moment</Text>
-        <View style={[st.chipWrap, { justifyContent: 'center' }]}>
-          {Object.entries(MOODS).map(([m, e]) => (
-            <Chip key={m} ui={ui} active={player.track && player.track.mood === m}
-              onPress={() => {
-                const list = S.tracks.filter((t) => t.mood === m);
-                if (list.length) play(list[0], list);
-                else Alert.alert('Vide', 'Aucun morceau dans ce mood.');
-              }}>
-              {e} {m}
-            </Chip>
-          ))}
-        </View>
-        <Text style={{ fontSize: 10, color: ui.g.sub, textAlign: 'center', marginTop: 8 }}>
-          Touchez un mood : le mix démarre.
-        </Text>
-      </Card>
-
       <TouchableOpacity activeOpacity={0.9} onPress={onOpenAudio}>
         <Card ui={ui} style={{ marginBottom: 12 }}>
           <View style={st.rowBetween}>
@@ -1254,6 +1236,7 @@ export default function App() {
   const [outputs, setOutputs] = useState([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [eqStatus, setEqStatus] = useState('test');
+  const [eqErr, setEqErr] = useState('');
   const [coverUrl, setCoverUrl] = useState(null);
   const [coverBusy, setCoverBusy] = useState(false);
   const [pinPrompt, setPinPrompt] = useState(null);
@@ -1586,9 +1569,9 @@ export default function App() {
     const gains = currentEqGains();
     try {
       const r = TNM.setEqualizer(!!S.eqOn, gains);
-      if (r && typeof r.then === 'function') r.then(() => setEqStatus('actif')).catch(() => setEqStatus('indisponible'));
-      else setEqStatus('actif');
-    } catch (e) { setEqStatus('indisponible'); }
+      if (r && typeof r.then === 'function') r.then(() => { setEqStatus('actif'); setEqErr(''); }).catch((e) => { setEqStatus('indisponible'); setEqErr(String((e && e.message) || e)); });
+      else { setEqStatus('actif'); setEqErr(''); }
+    } catch (e) { setEqStatus('indisponible'); setEqErr(String((e && e.message) || e)); }
   }, [TNM, S.eqOn, currentEqGains]);
 
   useEffect(() => { applyEq(); }, [applyEq]);
@@ -1601,7 +1584,7 @@ export default function App() {
       if (!alive) return;
       TNM.getEqualizerInfo()
         .then((info) => { if (alive && info && info.centers) { setEqInfo({ centers: info.centers, min: info.min / 100, max: info.max / 100 }); setEqStatus('actif'); } })
-        .catch(() => { if (alive && n < 4) setTimeout(() => tryFetch(n + 1), 1500); else if (alive) setEqStatus('indisponible'); });
+        .catch(() => { if (alive && n < 4) setTimeout(() => tryFetch(n + 1), 1500); else if (alive) { setEqStatus('indisponible'); setEqErr('Pas de réponse du moteur audio après 4 essais'); } });
     };
     tryFetch(0);
     return () => { alive = false; };
@@ -1611,11 +1594,22 @@ export default function App() {
   const fetchCover = useCallback(async (t) => {
     if (!t || !t.title) return null;
     try {
-      const q = encodeURIComponent(((t.artist ? t.artist + ' ' : '') + t.title).slice(0, 80));
+      // Nettoie les titres importes qui sont des noms de fichiers
+      const clean = (s) => String(s || '')
+        .replace(/\.[a-z0-9]{2,4}$/i, '')
+        .replace(/_+/g, ' ')
+        .replace(/^\s*(track|piste|audio)[\s\-_.]*\d{1,3}\b/i, '')
+        .replace(/\b(?:19|20)\d{2,6}\b/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const title = clean(t.title);
+      const artist = clean(t.artist);
+      if (!title) return null;
+      const q = encodeURIComponent(((artist ? artist + ' ' : '') + title).slice(0, 80));
       const r = await fetch('https://itunes.apple.com/search?term=' + q + '&entity=song&limit=5');
       const j = await r.json();
       const res = (j && j.results) || [];
-      const key = t.title.toLowerCase().slice(0, 12);
+      const key = title.toLowerCase().slice(0, 12);
       const hit = res.find((x) => (x.trackName || '').toLowerCase().indexOf(key) >= 0) || res[0];
       if (hit && hit.artworkUrl100) return hit.artworkUrl100.replace('100x100', '600x600');
     } catch (e) {}
@@ -1675,7 +1669,7 @@ export default function App() {
   const screens = {
     accueil: <AccueilScreen ui={ui} S={S} connected={connected} deviceName={deviceName} openTab={setTab} play={play} />,
     appareil: <AppareilScreen ui={ui} connected={connected} deviceName={deviceName} outputs={outputs} refresh={refreshCasque} busy={casqueBusy} openTab={setTab} />,
-    audio: <AudioScreen ui={ui} S={S} set={set} eqLocked={S.limits.eqLocked} eqInfo={eqInfo} applyEq={applyEq} eqStatus={eqStatus} />,
+    audio: <AudioScreen ui={ui} S={S} set={set} eqLocked={S.limits.eqLocked} eqInfo={eqInfo} applyEq={applyEq} eqStatus={eqStatus} eqErr={eqErr} />,
     musique: <MusiqueScreen ui={ui} S={S} set={set} player={player} setPlayer={setPlayer} play={play} togglePlay={togglePlay} nextTrack={nextTrack} prevTrack={prevTrack} seekBy={seekBy} seekTo={seekTo} openPlayer={openPlayer} onOpenAudio={() => setTab('audio')} />,
     touches: <TouchesScreen ui={ui} S={S} set={set} requirePin={requirePin} />,
     reglages: <ReglagesScreen ui={ui} S={S} set={set} requirePin={requirePin} onReset={resetAll} openTab={setTab} />,
@@ -1722,16 +1716,19 @@ export default function App() {
       ) : null}
       <SafeAreaView style={{ flex: 1 }}>
         <View style={st.header}>
-          <View>
-            <Text style={[st.logo, { color: ui.a.light }]}>DÉCLIC</Text>
+          <View style={{ flex: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Text style={[st.logo, { color: ui.a.light }]}>DÉCLIC</Text>
+              <View style={[st.dot, { backgroundColor: connected ? ui.a.light : ui.g.chip, marginLeft: 8 }]} />
+            </View>
             <Text style={{ fontSize: 11, color: ui.g.sub }}>
               {connected ? (deviceName || 'Casque') + ' · Connecté' : 'Casque non connecté'}
             </Text>
           </View>
-          <TouchableOpacity onPress={() => setDrawerOpen(true)} accessibilityLabel="Menu" style={{ padding: 10 }}>
-            <Text style={{ fontSize: 20, color: ui.g.txt }}>☰</Text>
+          <TouchableOpacity onPress={() => setDrawerOpen(true)} accessibilityLabel="Menu"
+            style={{ width: 38, height: 38, borderRadius: 10, borderWidth: 1, borderColor: ui.g.chip, backgroundColor: ui.g.soft, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ fontSize: 17, color: ui.g.txt }}>☰</Text>
           </TouchableOpacity>
-          <View style={[st.dot, { backgroundColor: connected ? ui.a.light : ui.g.chip }]} />
         </View>
 
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 190 }}>
