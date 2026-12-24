@@ -1266,8 +1266,35 @@ function AccueilScreen({ ui, S, connected, deviceName, openTab, play }) {
   );
 }
 
-export default function App() {
+class ErrorBoundary extends React.Component {
+  constructor(props) { super(props); this.state = { err: null }; }
+  static getDerivedStateFromError(err) { return { err }; }
+  componentDidCatch(err, info) {
+    console.log('Declic crash:', String(err));
+  }
+  render() {
+    if (this.state.err) {
+      return (
+        <View style={{ flex: 1, backgroundColor: '#141821', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+          <Text style={{ color: '#ff8a8a', fontSize: 16, fontWeight: '700', marginBottom: 12, textAlign: 'center' }}>
+            Déclic a rencontré une erreur au démarrage
+          </Text>
+          <Text style={{ color: '#e8eaf0', fontSize: 12, textAlign: 'center' }}>
+            {String((this.state.err && this.state.err.message) || this.state.err)}
+          </Text>
+          <Text style={{ color: '#9aa0b0', fontSize: 11, marginTop: 16, textAlign: 'center' }}>
+            Envoie une capture de cet écran à l'assistant — c'est la clé du correctif.
+          </Text>
+        </View>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function AppComponent() {
   const [ready, setReady] = useState(false);
+  const [bootNote, setBootNote] = useState('');
   const [S, setS] = useState(DEFAULT_STATE);
   const [tab, setTab] = useState('appareil');
   const tabHistRef = useRef([]);
@@ -1380,13 +1407,22 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    let done = false;
+    const watchdog = setTimeout(() => {
+      if (!done) {
+        done = true;
+        setBootNote("Chargement des données bloqué (plus de 8 s). L'application démarre sans ta sauvegarde — dis-le à l'assistant.");
+        setReady(true);
+      }
+    }, 8000);
     (async () => {
       try {
         const raw = await AsyncStorage.getItem(STORAGE_KEY);
         if (raw) setS((prev) => ({ ...prev, ...JSON.parse(raw) }));
       } catch (e) {}
-      setReady(true);
+      if (!done) { done = true; clearTimeout(watchdog); setReady(true); }
     })();
+    return () => clearTimeout(watchdog);
     if (TrackPlayer) {
       TrackPlayer.setupPlayer().catch(() => {});
       TrackPlayer.updateOptions({
@@ -1781,6 +1817,10 @@ export default function App() {
     ]);
   }
 
+  useEffect(() => {
+    if (ready && bootNote) Alert.alert('Diagnostic démarrage', bootNote);
+  }, [ready, bootNote]);
+
   if (!ready) return null;
 
   const screens = {
@@ -1940,6 +1980,14 @@ export default function App() {
         </Modal>
       </SafeAreaView>
     </View>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppComponent />
+    </ErrorBoundary>
   );
 }
 
