@@ -1,0 +1,127 @@
+diff --git a/node_modules/react-native-track-player/android/src/main/java/com/doublesymmetry/trackplayer/module/MusicModule.kt b/node_modules/react-native-track-player/android/src/main/java/com/doublesymmetry/trackplayer/module/MusicModule.kt
+index b2409a0..515f152 100644
+--- a/node_modules/react-native-track-player/android/src/main/java/com/doublesymmetry/trackplayer/module/MusicModule.kt
++++ b/node_modules/react-native-track-player/android/src/main/java/com/doublesymmetry/trackplayer/module/MusicModule.kt
+@@ -626,4 +626,40 @@ class MusicModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaM
+         if (verifyServiceBoundOrReject(callback)) return@launch
+         callback.resolve(Arguments.fromBundle(musicService.getPlayerStateBundle(musicService.state)))
+     }
++
++    // === Déclic EQ patch (pont JS -> Equalizer natif) ===
++    @ReactMethod
++    fun setEqualizer(enabled: Boolean, gains: ReadableArray, callback: Promise) = scope.launch {
++        if (verifyServiceBoundOrReject(callback)) return@launch
++        try {
++            val list = ArrayList<Int>()
++            for (i in 0 until gains.size()) list.add(gains.getDouble(i).toInt())
++            if (musicService.setEqualizer(enabled, list)) callback.resolve(true)
++            else callback.reject("no_session", "Session audio pas encore prete")
++        } catch (e: Throwable) {
++            callback.reject("eq_error", e.message)
++        }
++    }
++
++    @ReactMethod
++    fun getEqualizerInfo(callback: Promise) = scope.launch {
++        if (verifyServiceBoundOrReject(callback)) return@launch
++        try {
++            val centers = musicService.getEqualizerCenters()
++            val range = musicService.getEqualizerRange()
++            if (centers == null || range == null || centers.isEmpty()) {
++                callback.reject("no_session", "Session audio pas encore prete")
++                return@launch
++            }
++            val b = Bundle()
++            b.putInt("min", range[0])
++            b.putInt("max", range[1])
++            b.putArray("centers", Arguments.fromList(centers.toList()))
++            callback.resolve(Arguments.fromBundle(b))
++        } catch (e: Throwable) {
++            callback.reject("eq_error", e.message)
++        }
++    }
++    // === Fin Déclic EQ patch ===
++
+ }
+diff --git a/node_modules/react-native-track-player/android/src/main/java/com/doublesymmetry/trackplayer/service/MusicService.kt b/node_modules/react-native-track-player/android/src/main/java/com/doublesymmetry/trackplayer/service/MusicService.kt
+index 9d6d869..864f116 100644
+--- a/node_modules/react-native-track-player/android/src/main/java/com/doublesymmetry/trackplayer/service/MusicService.kt
++++ b/node_modules/react-native-track-player/android/src/main/java/com/doublesymmetry/trackplayer/service/MusicService.kt
+@@ -851,4 +851,77 @@ class MusicService : HeadlessJsTaskService() {
+         const val DEFAULT_JUMP_INTERVAL = 15.0
+         const val DEFAULT_STOP_FOREGROUND_GRACE_PERIOD = 5
+     }
++
++    // === Déclic EQ patch (session ExoPlayer + Equalizer natif) ===
++    private var eqInstance: android.media.audiofx.Equalizer? = null
++
++    fun getAudioSessionId(): Int {
++        return try {
++            var cls: Class<*>? = player.javaClass
++            while (cls != null) {
++                try {
++                    val f = cls.getDeclaredField("exoPlayer")
++                    f.isAccessible = true
++                    return (f.get(player) as com.google.android.exoplayer2.ExoPlayer).audioSessionId
++                } catch (e: NoSuchFieldException) {
++                    cls = cls.superclass
++                }
++            }
++            -1
++        } catch (e: Throwable) {
++            -1
++        }
++    }
++
++    fun setEqualizer(enabled: Boolean, gainsDb: List<Int>): Boolean {
++        return try {
++            val sid = getAudioSessionId()
++            if (sid <= 0) return false
++            if (eqInstance == null) eqInstance = android.media.audiofx.Equalizer(0, sid)
++            val eq = eqInstance!!
++            eq.enabled = enabled
++            if (enabled) {
++                val range = eq.bandLevelRange
++                val min = range[0].toInt()
++                val max = range[1].toInt()
++                for (i in 0 until eq.numberOfBands) {
++                    val milli = (if (i < gainsDb.size) gainsDb[i] * 100 else 0).coerceIn(min, max)
++                    eq.setBandLevel(i.toShort(), milli.toShort())
++                }
++            }
++            true
++        } catch (e: Throwable) {
++            false
++        }
++    }
++
++    fun getEqualizerCenters(): IntArray? {
++        return try {
++            val sid = getAudioSessionId()
++            if (sid <= 0) return null
++            val e = android.media.audiofx.Equalizer(0, sid)
++            val out = IntArray(e.numberOfBands)
++            for (i in 0 until e.numberOfBands) out[i] = e.getCenterFreq(i.toShort()) / 1000
++            e.release()
++            out
++        } catch (e: Throwable) {
++            null
++        }
++    }
++
++    fun getEqualizerRange(): IntArray? {
++        return try {
++            val sid = getAudioSessionId()
++            if (sid <= 0) return null
++            val e = android.media.audiofx.Equalizer(0, sid)
++            val r = e.bandLevelRange
++            val out = intArrayOf(r[0].toInt(), r[1].toInt())
++            e.release()
++            out
++        } catch (e: Throwable) {
++            null
++        }
++    }
++    // === Fin Déclic EQ patch ===
++
+ }

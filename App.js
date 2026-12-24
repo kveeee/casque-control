@@ -1,16 +1,21 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   SafeAreaView, View, Text, ScrollView, TouchableOpacity, Switch,
-  Modal, Alert, StyleSheet, StatusBar, Platform, PermissionsAndroid, PanResponder, TextInput, useColorScheme,
+  Modal, Alert, StyleSheet, StatusBar, Platform, PanResponder, TextInput, useColorScheme,
+  Image, ImageBackground, BackHandler, NativeModules,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-let BleManager = null;
 let DocumentPicker = null;
+let FileSystem = null;
+let Sharing = null;
+let CasqueAudio = null;
 let TrackPlayer = null;
 let RNTPE = null;
-try { BleManager = require('react-native-ble-plx').BleManager; } catch (e) {}
 try { DocumentPicker = require('expo-document-picker'); } catch (e) {}
+try { FileSystem = require('expo-file-system'); } catch (e) {}
+try { Sharing = require('expo-sharing'); } catch (e) {}
+try { CasqueAudio = require('./modules/casque-audio').default; } catch (e) {}
 try { const _m = require('react-native-track-player'); TrackPlayer = _m.default || _m; RNTPE = _m; } catch (e) {}
 let SecureStore = null;
 try { SecureStore = require('expo-secure-store'); } catch (e) {}
@@ -52,8 +57,8 @@ function hsla(h, s, l, a) {
 }
 
 const ACCENTS = {
-  'Rouge': 0, 'Or': 45, 'Ambre': 30, 'Rubis': 350, 'Violet': 270,
-  'Saphir': 220, 'Cyan': 190, 'Émeraude': 155,
+  'Menthe': 140, 'Émeraude': 155, 'Cyan': 190, 'Saphir': 220, 'Violet': 270,
+  'Rubis': 350, 'Rouge': 0, 'Ambre': 30, 'Or': 45,
 };
 const GRAYS = {
   'Nuit profonde': { bg: '#070606', c1: '#14120f', c2: '#0d0c0a', line: '#26211a', txt: '#e9e2d4', sub: '#8a8070', icon: '#57503f', soft: '#1c1812', chip: '#3a3122' },
@@ -100,16 +105,7 @@ const ACCOUNTS = [
   { id: 'local', name: 'Fichiers locaux', desc: 'MP3, FLAC stockés sur le téléphone' },
 ];
 const CODECS = ['SBC', 'AAC', 'aptX', 'LDAC', 'LC3'];
-const initialTracks = [
-  { id: 1, title: 'Golden Hour', artist: 'Luma', mood: 'Détente', fav: true, src: 'local' },
-  { id: 2, title: 'Rise Up', artist: 'Kinetic', mood: 'Motivation', fav: false, src: 'local' },
-  { id: 3, title: 'Deep Work', artist: 'Ambient Nine', mood: 'Focus', fav: false, src: 'local' },
-  { id: 4, title: 'Rainy Night', artist: 'Sora', mood: 'Triste', fav: false, src: 'local' },
-  { id: 5, title: 'Neon Party', artist: 'Vox District', mood: 'Fête', fav: true, src: 'local' },
-  { id: 6, title: 'Ocean Breeze', artist: 'Marlow', mood: 'Détente', fav: false, src: 'local' },
-  { id: 7, title: 'Grind Mode', artist: 'Torq', mood: 'Motivation', fav: false, src: 'local' },
-];
-initialTracks.forEach((t) => { t.demo = true; });
+const initialTracks = [];
 const defaultBindings = [
   { id: 'b1', side: 'Droit', gesture: 'Double-tap', holdMs: 800, repeat: 1, steps: [{ type: 'action', name: 'Lecture / Pause' }] },
   { id: 'b2', side: 'Droit', gesture: 'Triple-tap', holdMs: 800, repeat: 1, steps: [{ type: 'action', name: 'Piste suivante' }] },
@@ -120,12 +116,15 @@ const stepLabel = (s) => (s.type === 'delay' ? 'Attendre ' + s.s + ' s' : s.name
 const gestureName = (b) => (b.gesture === 'Appui long' ? 'Appui long ' + b.holdMs / 1000 + ' s' : b.gesture);
 
 const DEFAULT_STATE = {
-  accentName: 'Rouge',
-  customHue: 45,
+  accentName: 'Menthe',
+  customHue: 140,
   grayName: 'Nuit profonde',
   themeAuto: false,
   eq: [0, 0, 0, 0, 0, 0],
   preset: 'Flat',
+  eqOn: true,
+  bgUri: '',
+  bgOn: false,
   volume: 60,
   maxVolume: 85,
   anc: true,
@@ -263,171 +262,61 @@ function ToggleRow({ ui, label, desc, value, onChange, disabled }) {
   );
 }
 
-function CasqueScreen({ ui, connected, setConnected, deviceName, battery, setBattery }) {
-  const [devices, setDevices] = useState([]);
-  const [scanning, setScanning] = useState(false);
-  const [codec, setCodec] = useState('AAC');
-  const [gameMode, setGameMode] = useState(false);
-  const [wear, setWear] = useState(true);
-  const [multipoint, setMultipoint] = useState(false);
-  const [bip, setBip] = useState(false);
-  const bleRef = useRef(null);
-
-  async function askPerms() {
-    if (Platform.OS !== 'android') return;
-    try {
-      await PermissionsAndroid.requestMultiple([
-        PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN,
-        PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT,
-      ]);
-    } catch (e) {}
-  }
-
-  function scan() {
-    if (!BleManager) {
-      Alert.alert('Module BLE absent', "react-native-ble-plx n'est pas dans ce build.");
-      return;
-    }
-    if (scanning) {
-      bleRef.current.stopDeviceScan();
-      setScanning(false);
-      return;
-    }
-    askPerms().then(() => {
-      setDevices([]);
-      setScanning(true);
-      if (!bleRef.current) bleRef.current = new BleManager();
-      bleRef.current.startDeviceScan(null, null, (error, device) => {
-        if (error) { setScanning(false); return; }
-        if (device && (device.name || device.localName)) {
-          setDevices((prev) => (prev.find((d) => d.id === device.id) ? prev : [...prev, device]));
-        }
-      });
-      setTimeout(() => {
-        if (bleRef.current) bleRef.current.stopDeviceScan();
-        setScanning(false);
-      }, 10000);
-    });
-  }
-
-  async function connect(device) {
-    if (!bleRef.current) bleRef.current = new BleManager();
-    try {
-      const dev = await bleRef.current.connectToDevice(device.id, { autoConnect: true });
-      await dev.discoverAllServicesAndCharacteristics();
-      setConnected(true, dev.name || 'Casque');
-      const svcs = await dev.services();
-      for (const sv of svcs) {
-        if (sv.uuid.toLowerCase().startsWith('0000180f')) {
-          const chars = await sv.characteristics();
-          if (chars[0] && chars[0].value) {
-            const bytes = [];
-            const b64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-            const clean = String(chars[0].value).replace(/=+$/, '');
-            let bits = 0, value = 0;
-            for (let i = 0; i < clean.length; i++) {
-              const idx = b64.indexOf(clean[i]);
-              if (idx < 0) continue;
-              value = (value << 6) | idx;
-              bits += 6;
-              if (bits >= 8) { bits -= 8; bytes.push((value >>> bits) & 0xff); }
-            }
-            if (bytes.length > 0) setBattery(bytes[0]);
-          }
-        }
-      }
-    } catch (e) {
-      Alert.alert('Échec de connexion', String(e.message || e));
-    }
-  }
-
+function CasqueScreen({ ui, connected, deviceName, refresh, busy }) {
   return (
     <View>
       <Card ui={ui} style={{ marginBottom: 12, borderColor: connected ? ui.a.mid : ui.g.line }}>
         <View style={st.rowStart}>
           <View style={[st.iconBox, { backgroundColor: ui.g.soft, borderColor: connected ? ui.a.mid : ui.g.line }]}>
-            <Text style={{ fontSize: 22 }}>🎧</Text>
+            <Text style={{ fontSize: 22 }}>{'🎧'}</Text>
           </View>
           <View style={{ flex: 1, marginLeft: 12 }}>
-            <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>{connected ? deviceName : 'Casque non connecté'}</Text>
+            <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>{connected ? deviceName : 'Aucun casque détecté'}</Text>
             <Text style={{ fontSize: 11, color: ui.g.sub }}>
-              {connected ? 'Batterie ' + (battery != null ? battery + ' %' : '—') + ' · Codec ' + codec + (gameMode ? ' · Game mode' : '') : 'Appuie sur Scanner pour le trouver'}
+              {connected ? 'Sortie audio Bluetooth active — le son passe par ton casque' : 'Déclic détecte ton casque automatiquement dès que le Bluetooth est connecté (ou branche des écouteurs filaires)'}
             </Text>
           </View>
-          {connected ? (
-            <TouchableOpacity onPress={() => setConnected(false, null)} style={[st.pillBtn, { borderColor: ui.g.chip }]}>
-              <Text style={{ fontSize: 12, color: ui.g.sub }}>Déconnecter</Text>
-            </TouchableOpacity>
-          ) : (
-            <AccentButton ui={ui} onPress={scan} style={{ paddingHorizontal: 14, paddingVertical: 8 }}>
-              {scanning ? 'Scan…' : 'Scanner'}
-            </AccentButton>
-          )}
+          <View style={[st.dot, { backgroundColor: connected ? ui.a.light : ui.g.chip }]} />
+        </View>
+        <TouchableOpacity onPress={refresh} style={[st.pillBtn, { borderColor: ui.g.chip, alignSelf: 'flex-start', marginTop: 12 }]}>
+          <Text style={{ fontSize: 12, color: ui.g.txt }}>{busy ? 'Vérification…' : '↻ Revérifier'}</Text>
+        </TouchableOpacity>
+      </Card>
+
+      <Card ui={ui} style={{ marginBottom: 12 }}>
+        <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 8 }}>Sur ton casque (fonctions natives)</Text>
+        <View style={{ marginBottom: 10 }}>
+          <Text style={{ fontSize: 13, color: ui.g.txt }}>🎮 Mode jeu</Text>
+          <Text style={{ fontSize: 11, color: ui.g.sub, lineHeight: 16 }}>Géré directement par le casque, sans app : appuie 2 secondes sur le bouton tactile pour activer la synchronisation basse latence (voir notice oraimo OpenLoop).</Text>
+        </View>
+        <View style={{ marginBottom: 10 }}>
+          <Text style={{ fontSize: 13, color: ui.g.txt }}>🔇 ANC / Réduction de bruit — Bientôt</Text>
+          <Text style={{ fontSize: 11, color: ui.g.sub, lineHeight: 16 }}>L'OpenLoop est un casque ouvert (open-ear) : il n'a pas d'ANC sur ce modèle. Le contrôle par le protocole oraimo arrivera dans une phase ultérieure.</Text>
+        </View>
+        <View>
+          <Text style={{ fontSize: 13, color: ui.g.txt }}>🔋 Batterie du casque — Bientôt</Text>
+          <Text style={{ fontSize: 11, color: ui.g.sub, lineHeight: 16 }}>La plupart des casques ne la diffusent que via leur protocole propriétaire.</Text>
         </View>
       </Card>
 
-      {!connected && devices.length > 0 && (
-        <Card ui={ui} style={{ marginBottom: 12 }}>
-          <Text style={{ fontSize: 12, color: ui.g.sub, marginBottom: 6 }}>Appareils détectés</Text>
-          {devices.map((d) => (
-            <TouchableOpacity key={d.id} style={[st.listRow, { borderBottomColor: ui.g.line }]} onPress={() => connect(d)}>
-              <Text style={{ flex: 1, fontSize: 13, color: ui.g.txt }}>{d.name || d.localName || 'Appareil sans nom'}</Text>
-              <Text style={{ fontSize: 12, color: ui.a.mid }}>Connecter →</Text>
-            </TouchableOpacity>
-          ))}
-        </Card>
-      )}
-
-      {connected && (
-        <Card ui={ui} style={{ marginBottom: 12 }}>
-          <Text style={{ fontSize: 13, fontWeight: '600', color: ui.g.txt, marginBottom: 6 }}>Ce que ton casque permet</Text>
-          <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18 }}>
-            ✓ Son et boutons du casque (standard){'\n'}✓ Batterie (si l'appareil l'expose){'\n'}✗ Réglages constructeur (ANC, gestes) — bientôt
-          </Text>
-        </Card>
-      )}
-
-      {connected && (
-        <View>
-          <Section ui={ui} icon="⚡" title="Qualité audio" sub="Choix du codec — bientôt (géré par le téléphone pour l'instant)">
-            <View style={st.chipWrap}>
-              {CODECS.map((c) => (
-                <Chip key={c} ui={ui} active={codec === c} onPress={() => setCodec(c)}>{c}</Chip>
-              ))}
-            </View>
-            <Text style={{ fontSize: 10, color: ui.g.sub, marginTop: 8 }}>
-              AutoEq : importez une courbe d'égalisation mesurée pour votre modèle exact de casque.
-            </Text>
-          </Section>
-
-          <Section ui={ui} icon="🎮" title="Fonctions avancées">
-            <ToggleRow ui={ui} label="Mode jeu (latence réduite)" desc="Synchronisation audio/vidéo optimisée — bientôt" value={gameMode} onChange={setGameMode} />
-            <ToggleRow ui={ui} label="Détection de port" desc="Pause automatique quand vous retirez le casque — bientôt" value={wear} onChange={setWear} />
-            <ToggleRow ui={ui} label="Connexion multipoint" desc="Téléphone + PC en même temps — bientôt" value={multipoint} onChange={setMultipoint} />
-          </Section>
-
-          <Section ui={ui} icon="📍" title="Retrouver mes écouteurs">
-            <TouchableOpacity
-              onPress={() => { setBip(true); setTimeout(() => setBip(false), 2500); }}
-              style={[st.dashedBtn, { borderColor: ui.g.chip, backgroundColor: bip ? ui.a.glow : 'transparent' }]}
-            >
-              <Text style={{ fontSize: 13, color: ui.g.sub }}>🔊 Faire sonner les écouteurs (bientôt)</Text>
-            </TouchableOpacity>
-          </Section>
-        </View>
-      )}
+      <Card ui={ui} style={{ marginBottom: 12 }}>
+        <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 6 }}>Qualité audio</Text>
+        <Text style={{ fontSize: 11, color: ui.g.sub, lineHeight: 16 }}>Le codec (SBC, AAC, LDAC…) est négocié automatiquement entre ton téléphone et le casque — c'est Android qui décide, pour toutes les applis. Déclic n'a pas à le changer.</Text>
+      </Card>
     </View>
   );
 }
 
-function AudioScreen({ ui, S, set, eqLocked }) {
+function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq }) {
   const applyPreset = (name) => {
     set({ preset: name, eq: [...PRESETS[name]] });
+    if (applyEq) setTimeout(applyEq, 80);
   };
   const setBand = (i, v) => {
     const eq = [...S.eq];
     eq[i] = v;
     set({ eq, preset: 'Custom' });
+    if (applyEq) setTimeout(applyEq, 80);
   };
   const effVolume = Math.min(S.volume, S.maxVolume);
   return (
@@ -436,7 +325,7 @@ function AudioScreen({ ui, S, set, eqLocked }) {
         <View style={st.rowBetween}>
           <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>Égaliseur</Text>
           <Text style={{ fontSize: 12, color: ui.g.sub, fontStyle: 'italic' }}>
-            {S.preset}{eqLocked ? ' 🔒' : ''}
+            {S.preset}{eqLocked ? ' 🔒' : ''}{eqInfo ? ' · actif' : ''}
           </Text>
         </View>
         <View style={[st.chipWrap, { marginVertical: 10 }]}>
@@ -446,6 +335,8 @@ function AudioScreen({ ui, S, set, eqLocked }) {
             </Chip>
           ))}
         </View>
+        <ToggleRow ui={ui} label="Activer l'égaliseur" desc="S'applique au son lu par Déclic (moteur audio natif)"
+          value={S.eqOn} onChange={(v) => set({ eqOn: v })} />
         {EQ_BANDS.map((band, i) => (
           <View key={band} style={{ marginBottom: 10 }}>
             <View style={st.rowBetween}>
@@ -495,7 +386,7 @@ function AudioScreen({ ui, S, set, eqLocked }) {
   );
 }
 
-function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTrack, prevTrack, seekBy, seekTo, openPlayer }) {
+function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTrack, prevTrack, seekBy, seekTo, openPlayer, onOpenAudio }) {
   const [moodFilter, setMoodFilter] = useState(null);
   const [showAdd, setShowAdd] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -552,6 +443,27 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
           Touchez un mood : le mix démarre.
         </Text>
       </Card>
+
+      <TouchableOpacity activeOpacity={0.9} onPress={onOpenAudio}>
+        <Card ui={ui} style={{ marginBottom: 12 }}>
+          <View style={st.rowBetween}>
+            <View>
+              <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>Son & égaliseur</Text>
+              <Text style={{ fontSize: 11, color: ui.g.sub }}>Volume, presets (Flat, Concert, Gaming, Voix…) et réglage fin</Text>
+            </View>
+            <Text style={{ color: ui.a.light, fontSize: 18 }}>›</Text>
+          </View>
+        </Card>
+      </TouchableOpacity>
+
+      {S.tracks.filter((t) => t.url).length === 0 && (
+        <Card ui={ui} style={{ marginBottom: 12 }}>
+          <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 6 }}>Ta bibliothèque est vide — c'est normal 🙂</Text>
+          <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18 }}>1. Appuie sur « Importer de la musique locale » ci-dessous.</Text>
+          <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18 }}>2. Choisis tes MP3 ou FLAC sur le téléphone.</Text>
+          <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18 }}>3. Ils arrivent ici, classés par humeur, prêts à être lus.</Text>
+        </Card>
+      )}
 
       <Card ui={ui} style={{ marginBottom: 12 }}>
         <View style={st.rowBetween}>
@@ -635,7 +547,7 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
               }}>
                 <Text style={{ fontSize: 14, fontWeight: '500', color: ui.g.txt }} numberOfLines={1}>{t.title}</Text>
                 <Text style={{ fontSize: 11, color: ui.g.sub }} numberOfLines={1}>
-                  {t.artist} · {MOODS[t.mood]} {t.mood}{t.url ? ' · 📁' : ''}{t.demo ? ' · 🔇 démo' : ''}{player.track && player.track.id === t.id ? ' · en cours' : ''}
+                  {t.artist} · {MOODS[t.mood]} {t.mood}{t.url ? ' · 📁' : ''}{player.track && player.track.id === t.id ? ' · en cours' : ''}
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity onPress={() => set({ tracks: S.tracks.map((x) => (x.id === t.id ? { ...x, fav: !x.fav } : x)) })}>
@@ -664,7 +576,8 @@ function fmtTime(s) {
   return m + ':' + (sec < 10 ? '0' : '') + sec;
 }
 
-function PlayerScreen({ ui, player, onClose, togglePlay, nextTrack, prevTrack, seekBy, seekTo }) {
+function PlayerScreen({ ui, player, onClose, togglePlay, nextTrack, prevTrack, seekBy, seekTo, queue, onJump }) {
+  const [showQueue, setShowQueue] = useState(false);
   const dur = player.duration || 0;
   const pos = player.position || 0;
   const trackW = useRef(0);
@@ -694,13 +607,27 @@ function PlayerScreen({ ui, player, onClose, togglePlay, nextTrack, prevTrack, s
           </TouchableOpacity>
         </View>
         <View style={{ alignItems: 'center' }}>
-          <View style={{ width: 240, height: 240, borderRadius: 28, backgroundColor: ui.a.mid, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 20, elevation: 8 }}>
-            <Text style={{ fontSize: 84, color: ui.a.onAccent }}>♪</Text>
+          <View style={{ width: 220, height: 220, borderRadius: 28, backgroundColor: ui.a.mid, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 20, elevation: 8 }}>
+            <Text style={{ fontSize: 78, color: ui.a.onAccent }}>♪</Text>
           </View>
-          <Text style={{ fontSize: 22, fontWeight: '700', color: ui.g.txt, marginTop: 26, textAlign: 'center' }} numberOfLines={2}>{t.title || '—'}</Text>
+          <Text style={{ fontSize: 22, fontWeight: '700', color: ui.g.txt, marginTop: 22, textAlign: 'center' }} numberOfLines={2}>{t.title || '—'}</Text>
           <Text style={{ fontSize: 14, color: ui.g.sub, marginTop: 6 }}>{t.artist || ''}</Text>
+          <TouchableOpacity onPress={() => setShowQueue(!showQueue)} style={[st.pillBtn, { borderColor: ui.g.chip, marginTop: 12 }]}>
+            <Text style={{ fontSize: 12, color: ui.g.txt }}>{showQueue ? 'Masquer la file' : '☰ File d’attente'}</Text>
+          </TouchableOpacity>
         </View>
-        <View>
+        <View style={{ width: '100%' }}>
+          {showQueue && queue && queue.length > 0 && (
+            <ScrollView style={{ maxHeight: 180, marginBottom: 10, borderRadius: 12, backgroundColor: ui.g.c2 }} contentContainerStyle={{ paddingVertical: 4 }}>
+              {queue.map((q) => (
+                <TouchableOpacity key={String(q.id)} onPress={() => { if (onJump) onJump(q); }} style={{ paddingVertical: 9, paddingHorizontal: 14 }}>
+                  <Text numberOfLines={1} style={{ fontSize: 13, color: player.track && String(player.track.id) === String(q.id) ? ui.a.light : ui.g.txt }}>
+                    {player.track && String(player.track.id) === String(q.id) ? '▸ ' : ''}{q.title}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          )}
           <View
             onLayout={(e) => { trackW.current = e.nativeEvent.layout.width; }}
             style={{ height: 34, justifyContent: 'center' }}
@@ -920,15 +847,59 @@ function TouchesScreen({ ui, S, set, requirePin }) {
   );
 }
 
-function ReglagesScreen({ ui, S, set, requirePin, onReset }) {
+function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
   const L = S.limits;
   const setL = (p) => set({ limits: { ...L, ...p } });
   const usedMin = (L.log || {})[todayStr()] || 0;
   const pct = Math.min(100, Math.round((usedMin / L.dailyLimit) * 100));
   const weekly = weekMinutes(L);
   const DAY_LETTERS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
-  const [exportOpen, setExportOpen] = useState(false);
-  const exportJson = JSON.stringify({ limites: S.limits, touches: S.bindings, comptes: S.accounts, bibliotheque: S.tracks.map((t) => ({ titre: t.title, mood: t.mood })) }, null, 2);
+  async function doExport() {
+    try {
+      if (!FileSystem || !Sharing) { Alert.alert('Indisponible', 'Le partage de fichiers n\'est pas disponible dans ce build.'); return; }
+      const data = JSON.stringify({
+        app: 'declic', version: 1, exportDate: new Date().toISOString(),
+        limits: S.limits, bindings: S.bindings, tracks: S.tracks,
+        settings: { volume: S.volume, maxVolume: S.maxVolume, accentName: S.accentName, customHue: S.customHue, grayName: S.grayName, themeAuto: S.themeAuto, preset: S.preset, eq: S.eq, eqOn: S.eqOn },
+      }, null, 2);
+      const file = FileSystem.cacheDirectory + 'declic-donnees.json';
+      await FileSystem.writeAsStringAsync(file, data);
+      const ok = await Sharing.isAvailableAsync();
+      if (!ok) { Alert.alert('Fichier prêt', file); return; }
+      await Sharing.shareAsync(file, { mimeType: 'application/json', dialogTitle: 'Exporter mes données Déclic' });
+    } catch (e) { Alert.alert('Erreur export', String(e.message || e)); }
+  }
+  async function doImport() {
+    try {
+      if (!DocumentPicker || !FileSystem) { Alert.alert('Indisponible', 'Sélecteur de fichiers absent dans ce build.'); return; }
+      const res = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
+      const a = res && res.assets && res.assets[0];
+      if (!a) return;
+      const txt = await FileSystem.readAsStringAsync(a.uri);
+      const j = JSON.parse(txt);
+      if (!j || typeof j !== 'object' || (!j.limits && !Array.isArray(j.tracks))) {
+        Alert.alert('Fichier invalide', "Ce fichier n'est pas une sauvegarde Déclic."); return;
+      }
+      set({
+        limits: { ...S.limits, ...(j.limits || {}) },
+        bindings: Array.isArray(j.bindings) ? j.bindings : S.bindings,
+        tracks: Array.isArray(j.tracks) ? j.tracks.filter((t) => t && t.id != null) : S.tracks,
+        ...(j.settings || {}),
+      });
+      Alert.alert('Import réussi', 'Tes réglages et ta bibliothèque ont été restaurés.');
+    } catch (e) { Alert.alert('Erreur import', String(e.message || e)); }
+  }
+  async function pickBg() {
+    try {
+      if (!DocumentPicker || !FileSystem) { Alert.alert('Indisponible', 'Sélecteur de fichiers absent.'); return; }
+      const res = await DocumentPicker.getDocumentAsync({ type: 'image/*', copyToCacheDirectory: true });
+      const a = res && res.assets && res.assets[0];
+      if (!a) return;
+      const dest = FileSystem.cacheDirectory + 'declic-fond.img';
+      await FileSystem.copyAsync({ from: a.uri, to: dest });
+      set({ bgUri: dest, bgOn: true });
+    } catch (e) { Alert.alert('Erreur', String(e.message || e)); }
+  }
   return (
     <View>
       <Section ui={ui} icon="🎨" title="Apparence" sub="Couleur d'accent et nuances de gris">
@@ -959,6 +930,19 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset }) {
           </View>
           <ToggleRow ui={ui} label="Suivre le thème du système" desc="Mode clair automatique si ton téléphone est en mode clair"
             value={S.themeAuto} onChange={(v) => set({ themeAuto: v })} />
+          <View style={{ marginTop: 10 }}>
+            <Text style={{ fontSize: 11, color: ui.g.sub, marginBottom: 6 }}>Photo de fond</Text>
+            <View style={[st.rowBetween, { marginBottom: 8 }]}>
+              <TouchableOpacity onPress={pickBg} style={[st.pillBtn, { borderColor: ui.g.chip }]}>
+                <Text style={{ fontSize: 12, color: ui.g.txt }}>{S.bgUri ? 'Changer la photo' : 'Choisir une photo'}</Text>
+              </TouchableOpacity>
+              {S.bgUri ? (
+                <TouchableOpacity onPress={() => set({ bgOn: !S.bgOn })} style={[st.pillBtn, { borderColor: S.bgOn ? ui.a.mid : ui.g.chip }]}>
+                  <Text style={{ fontSize: 12, color: S.bgOn ? ui.a.light : ui.g.sub }}>{S.bgOn ? 'Affichée ✓' : 'Masquée'}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          </View>
         </View>
       </Section>
 
@@ -1047,11 +1031,11 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset }) {
           );
         })}
         <Text style={{ fontSize: 10, color: ui.g.sub, lineHeight: 14 }}>
-          Version réelle : OAuth pour YouTube Music & Deezer, SDK Spotify. Les fichiers locaux utilisent expo-document-picker.
+          Streaming (Spotify, Deezer, YouTube Music) — Bientôt. Pour l'instant, seuls tes fichiers locaux (MP3, FLAC) sont pris en charge, et c'est déjà réel.
         </Text>
       </Section>
 
-      <Section ui={ui} icon="⚙" title="Automatisations" sub="Des règles qui travaillent pour vous">
+      <Section ui={ui} icon="⚙" title="Automatisations — Bientôt" sub="Des règles qui travailleront pour vous (moteur en préparation)">
         {S.automations.map((r, i) => (
           <ToggleRow key={r.id} ui={ui} label={r.name} desc={r.desc} value={r.on}
             onChange={(v) => {
@@ -1063,27 +1047,83 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset }) {
       </Section>
 
       <Section ui={ui} icon="🗑" title="Données" sub="Vie privée : tout est stocké sur le téléphone, aucune télémétrie">
-        <TouchableOpacity onPress={() => setExportOpen(true)} style={[st.dashedBtn, { borderColor: ui.g.chip, marginBottom: 8 }]}>
-          <Text style={{ fontSize: 13, color: ui.g.txt }}>Exporter mes données (RGPD)</Text>
+        <TouchableOpacity onPress={doExport} style={[st.dashedBtn, { borderColor: ui.g.chip, marginBottom: 8 }]}>
+          <Text style={{ fontSize: 13, color: ui.g.txt }}>⬆ Exporter mes données (sauvegarde .json)</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={doImport} style={[st.dashedBtn, { borderColor: ui.g.chip, marginBottom: 8 }]}>
+          <Text style={{ fontSize: 13, color: ui.g.txt }}>⬇ Importer une sauvegarde</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => openTab && openTab('touches')} style={[st.dashedBtn, { borderColor: ui.g.chip, marginBottom: 8 }]}>
+          <Text style={{ fontSize: 13, color: ui.g.txt }}>🎛 Gestes & touches — Bientôt</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={onReset} style={[st.dashedBtn, { borderColor: '#e06666' }]}>
           <Text style={{ fontSize: 13, color: '#e06666' }}>Réinitialiser l'application</Text>
         </TouchableOpacity>
       </Section>
 
-      <Modal visible={exportOpen} transparent animationType="fade">
-        <View style={st.modalBg}>
-          <View style={[st.modalCard, { backgroundColor: ui.g.c1, borderColor: ui.g.line, maxHeight: '80%' }]}>
-            <Text style={{ fontSize: 15, color: ui.g.txt, marginBottom: 8 }}>Mes données (JSON)</Text>
-            <ScrollView style={{ maxHeight: 340 }}>
-              <Text selectable style={{ fontSize: 10, color: ui.g.sub }}>{exportJson}</Text>
-            </ScrollView>
-            <TouchableOpacity onPress={() => setExportOpen(false)} style={{ marginTop: 10 }}>
-              <Text style={{ fontSize: 13, color: ui.a.mid, textAlign: 'center' }}>Fermer</Text>
-            </TouchableOpacity>
+    </View>
+  );
+}
+
+function AccueilScreen({ ui, S, connected, deviceName, openTab, play }) {
+  const h = new Date().getHours();
+  const hello = h < 12 ? 'Bonjour' : h < 18 ? 'Bon après-midi' : 'Bonsoir';
+  const moods = Object.keys(MOODS).filter((m) => S.tracks.some((t) => t.mood === m));
+  return (
+    <View>
+      <Text style={{ fontSize: 24, fontWeight: '700', color: ui.g.txt, marginVertical: 14 }}>{hello} 👋</Text>
+
+      <TouchableOpacity activeOpacity={0.9} onPress={() => openTab('casque')}>
+        <Card ui={ui} style={{ marginBottom: 12, borderColor: connected ? ui.a.mid : ui.g.line }}>
+          <View style={st.rowStart}>
+            <Text style={{ fontSize: 26 }}>🎧</Text>
+            <View style={{ flex: 1, marginLeft: 12 }}>
+              <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>{connected ? (deviceName || 'Casque') + ' · connecté' : 'Connecte ton casque'}</Text>
+              <Text style={{ fontSize: 11, color: ui.g.sub }}>{connected ? 'Le son passe par ton casque' : 'Connecte-le en Bluetooth — Déclic le détecte tout seul'}</Text>
+            </View>
+            <Text style={{ color: ui.g.sub, fontSize: 18 }}>›</Text>
           </View>
-        </View>
-      </Modal>
+        </Card>
+      </TouchableOpacity>
+
+      <Card ui={ui} style={{ marginBottom: 12 }}>
+        <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 8 }}>Par humeur</Text>
+        {moods.length === 0 ? (
+          <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18 }}>Importe ta musique dans l'onglet Musique : tes humeurs (Détente, Focus…) apparaîtront ici, prêtes à être lancées d'un appui.</Text>
+        ) : (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+            {moods.map((m) => (
+              <TouchableOpacity key={m}
+                onPress={() => { const list = S.tracks.filter((t) => t.mood === m); if (list.length) play(list[0], list); }}
+                style={{ width: '48%', borderRadius: 14, padding: 14, marginRight: '4%', marginBottom: 10, backgroundColor: ui.g.soft, borderWidth: 1, borderColor: ui.g.line }}>
+                <Text style={{ fontSize: 20 }}>{MOODS[m]}</Text>
+                <Text style={{ fontSize: 13, fontWeight: '600', color: ui.g.txt, marginTop: 6 }}>{m}</Text>
+                <Text style={{ fontSize: 11, color: ui.g.sub }}>{S.tracks.filter((t) => t.mood === m).length} morceaux</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+      </Card>
+
+      <TouchableOpacity activeOpacity={0.9} onPress={() => openTab('audio')}>
+        <Card ui={ui} style={{ marginBottom: 12 }}>
+          <View style={st.rowBetween}>
+            <View>
+              <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>Volume & égaliseur</Text>
+              <Text style={{ fontSize: 11, color: ui.g.sub }}>Volume {Math.min(S.volume, S.maxVolume)} % · preset {S.preset}</Text>
+            </View>
+            <Text style={{ color: ui.a.light, fontSize: 18 }}>›</Text>
+          </View>
+        </Card>
+      </TouchableOpacity>
+
+      <Card ui={ui} style={{ marginBottom: 12 }}>
+        <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 6 }}>Découvrir Déclic</Text>
+        <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18 }}>🎵 Musique — importe tes MP3, écoute-les avec file d'attente, écran plein et commandes sur l'écran verrouillé.</Text>
+        <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18, marginTop: 8 }}>🛡 Protection — plafond de volume et quota d'écoute protègent tes oreilles (recommandation OMS 60/60).</Text>
+        <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18, marginTop: 8 }}>🎚 Son & EQ — presets Flat, Concert, Gaming, Voix et réglage fin de chaque bande.</Text>
+        <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18, marginTop: 8 }}>⚙️ Réglages — couleurs, photo de fond, sauvegarde de tes données en un fichier.</Text>
+      </Card>
     </View>
   );
 }
@@ -1097,10 +1137,12 @@ export default function App() {
   const [battery, setBattery] = useState(null);
   const [player, setPlayerState] = useState({ track: null, playing: false, progress: 0, sleepMin: 0, position: 0, duration: 0 });
   const [playerFull, setPlayerFull] = useState(false);
+  const [eqInfo, setEqInfo] = useState(null);
+  const [casqueBusy, setCasqueBusy] = useState(false);
   const [pinPrompt, setPinPrompt] = useState(null);
   const [pinInput, setPinInput] = useState('');
-  const bleRef = useRef(null);
   const stateRef = useRef(S);
+  const qIdsRef = useRef([]);
   const contRef = useRef(0);
   stateRef.current = S;
 
@@ -1131,7 +1173,6 @@ export default function App() {
         compactCapabilities: ['play', 'pause'],
       }).catch(() => {});
     }
-    return () => { if (bleRef.current) { try { bleRef.current.stopDeviceScan(); bleRef.current.destroy(); } catch (e) {} } };
   }, []);
 
   const scheme = useColorScheme();
@@ -1225,10 +1266,12 @@ export default function App() {
         const q = src.map((x) => ({ id: String(x.id), url: x.url, title: x.title, artist: x.artist }));
         let idx = q.findIndex((x) => x.id === String(t.id));
         if (idx < 0) { q.push({ id: String(t.id), url: t.url, title: t.title, artist: t.artist }); idx = q.length - 1; }
+        qIdsRef.current = q.map((x) => String(x.id));
         await TrackPlayer.add(q);
         await TrackPlayer.skip(idx);
         await TrackPlayer.setVolume(Math.min(S.volume, S.maxVolume) / 100);
         await TrackPlayer.play();
+        if (TNM && TNM.setEqualizer) { setTimeout(applyEq, 400); setTimeout(applyEq, 1500); }
       } catch (e) {}
     }
   }
@@ -1291,17 +1334,48 @@ export default function App() {
     if (player.track) setPlayerFull(true);
   }
 
+  function jumpTo(t) {
+    if (!t) return;
+    const idx = qIdsRef.current.indexOf(String(t.id));
+    if (TrackPlayer && t.url && idx >= 0) {
+      TrackPlayer.skip(idx).catch(() => {});
+      setPlayer({ track: t, playing: true, progress: 0, position: 0, duration: 0 });
+    } else {
+      play(t);
+    }
+  }
+
   function setConnected(v, name) {
     setConnState(v);
     setDeviceName(name);
-    if (!v) {
-      setBattery(null);
-      if (bleRef.current) {
-        try { bleRef.current.destroy(); } catch (e) {}
-        bleRef.current = null;
-      }
-    }
+    if (!v) setBattery(null);
   }
+
+  // Detection du casque via AudioManager (Bluetooth classique A2DP + filaire) — plus de scan BLE
+  const refreshCasque = useCallback(async () => {
+    if (!CasqueAudio || !CasqueAudio.listOutputs) return;
+    setCasqueBusy(true);
+    try {
+      const outs = await CasqueAudio.listOutputs();
+      const bt = (outs || []).find((o) => o && o.bluetooth);
+      if (bt) setConnected(true, bt.name || 'Casque Bluetooth');
+      else {
+        const wired = (outs || []).find((o) => o && o.wired);
+        if (wired) setConnected(true, 'Écouteurs filaires');
+        else setConnected(false, null);
+      }
+    } catch (e) {}
+    setCasqueBusy(false);
+  }, []);
+
+  useEffect(() => {
+    refreshCasque();
+    if (!CasqueAudio || !CasqueAudio.startWatch || !CasqueAudio.addListener) return;
+    try { CasqueAudio.startWatch(); } catch (e) {}
+    let sub = null;
+    try { sub = CasqueAudio.addListener('onCasqueDevices', () => refreshCasque()); } catch (e) {}
+    return () => { try { if (sub && sub.remove) sub.remove(); } catch (e) {} };
+  }, [refreshCasque]);
 
   useEffect(() => {
     if (!player.playing) return;
@@ -1343,6 +1417,16 @@ export default function App() {
   }, [player.playing, setPlayer]);
 
   useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (playerFull) { setPlayerFull(false); return true; }
+      if (pinPrompt) { setPinPrompt(null); return true; }
+      if (tab !== 'accueil') { setTab('accueil'); return true; }
+      return false;
+    });
+    return () => sub.remove();
+  }, [playerFull, pinPrompt, tab]);
+
+  useEffect(() => {
     if (!player.sleepMin) return;
     if (player.sleepMin <= 1) {
       setPlayer({ sleepMin: 0, playing: false });
@@ -1359,6 +1443,43 @@ export default function App() {
     }
   }, [S.volume, S.maxVolume, player.track]);
 
+  // --- Egaliseur reel (module natif patche de react-native-track-player) ---
+  const TNM = NativeModules && NativeModules.TrackPlayer ? NativeModules.TrackPlayer : null;
+  const currentEqGains = useCallback(() => {
+    const src2 = S.eq || [0, 0, 0, 0, 0, 0];
+    const n = eqInfo && eqInfo.centers && eqInfo.centers.length ? eqInfo.centers.length : 6;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const t = n === 1 ? 0 : (i / (n - 1)) * (src2.length - 1);
+      const lo = Math.floor(t);
+      const hi = Math.min(src2.length - 1, lo + 1);
+      const fr = t - lo;
+      out.push(Math.round(src2[lo] * (1 - fr) + src2[hi] * fr));
+    }
+    return out;
+  }, [S.eq, eqInfo]);
+
+  const applyEq = useCallback(() => {
+    if (!TNM || !TNM.setEqualizer) return;
+    const gains = currentEqGains();
+    try { TNM.setEqualizer(!!S.eqOn, gains).catch(() => {}); } catch (e) {}
+  }, [TNM, S.eqOn, currentEqGains]);
+
+  useEffect(() => { applyEq(); }, [applyEq]);
+
+  useEffect(() => {
+    if (!TNM || !TNM.getEqualizerInfo || !player.playing || !player.track || !player.track.url) return;
+    let alive = true;
+    const tryFetch = (n) => {
+      if (!alive) return;
+      TNM.getEqualizerInfo()
+        .then((info) => { if (alive && info && info.centers) setEqInfo({ centers: info.centers, min: info.min / 100, max: info.max / 100 }); })
+        .catch(() => { if (alive && n < 4) setTimeout(() => tryFetch(n + 1), 1500); });
+    };
+    tryFetch(0);
+    return () => { alive = false; };
+  }, [TNM, player.playing, player.track]);
+
   function resetAll() {
     Alert.alert('Réinitialiser', 'Effacer réglages, touches et bibliothèque ?', [
       { text: 'Annuler', style: 'cancel' },
@@ -1373,24 +1494,31 @@ export default function App() {
   if (!ready) return null;
 
   const screens = {
-    casque: <CasqueScreen ui={ui} connected={connected} setConnected={setConnected} deviceName={deviceName} battery={battery} setBattery={setBattery} />,
-    audio: <AudioScreen ui={ui} S={S} set={set} eqLocked={S.limits.eqLocked} />,
-    musique: <MusiqueScreen ui={ui} S={S} set={set} player={player} setPlayer={setPlayer} play={play} togglePlay={togglePlay} nextTrack={nextTrack} prevTrack={prevTrack} seekBy={seekBy} seekTo={seekTo} openPlayer={openPlayer} />,
+    accueil: <AccueilScreen ui={ui} S={S} connected={connected} deviceName={deviceName} openTab={setTab} play={play} />,
+    casque: <CasqueScreen ui={ui} connected={connected} deviceName={deviceName} refresh={refreshCasque} busy={casqueBusy} />,
+    audio: <AudioScreen ui={ui} S={S} set={set} eqLocked={S.limits.eqLocked} eqInfo={eqInfo} applyEq={applyEq} />,
+    musique: <MusiqueScreen ui={ui} S={S} set={set} player={player} setPlayer={setPlayer} play={play} togglePlay={togglePlay} nextTrack={nextTrack} prevTrack={prevTrack} seekBy={seekBy} seekTo={seekTo} openPlayer={openPlayer} onOpenAudio={() => setTab('audio')} />,
     touches: <TouchesScreen ui={ui} S={S} set={set} requirePin={requirePin} />,
-    reglages: <ReglagesScreen ui={ui} S={S} set={set} requirePin={requirePin} onReset={resetAll} />,
+    reglages: <ReglagesScreen ui={ui} S={S} set={set} requirePin={requirePin} onReset={resetAll} openTab={setTab} />,
   };
 
   const tabs = [
-    { id: 'casque', label: 'Casque', icon: '🎧' },
-    { id: 'audio', label: 'Audio', icon: '🎚' },
+    { id: 'accueil', label: 'Accueil', icon: '🏠' },
     { id: 'musique', label: 'Musique', icon: '🎵' },
-    { id: 'touches', label: 'Touches', icon: '🎛' },
+    { id: 'casque', label: 'Casque', icon: '🎧' },
     { id: 'reglages', label: 'Réglages', icon: '⚙️' },
   ];
 
   return (
     <View style={[st.root, { backgroundColor: ui.g.bg }]}>
       <StatusBar barStyle={ui.dark ? 'light-content' : 'dark-content'} />
+      {S.bgOn && S.bgUri ? (
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
+          <ImageBackground source={{ uri: S.bgUri }} style={{ flex: 1 }}>
+            <View style={{ flex: 1, backgroundColor: ui.dark ? 'rgba(10,9,8,0.80)' : 'rgba(255,255,255,0.84)' }} />
+          </ImageBackground>
+        </View>
+      ) : null}
       <SafeAreaView style={{ flex: 1 }}>
         <View style={st.header}>
           <View>
@@ -1402,7 +1530,7 @@ export default function App() {
           <View style={[st.dot, { backgroundColor: connected ? ui.a.light : ui.g.chip }]} />
         </View>
 
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 170 }}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 190 }}>
           {screens[tab]}
         </ScrollView>
 
@@ -1438,7 +1566,7 @@ export default function App() {
         </View>
 
         <Modal visible={playerFull} animationType="slide">
-          <PlayerScreen ui={ui} player={player} onClose={() => setPlayerFull(false)} togglePlay={togglePlay} nextTrack={nextTrack} prevTrack={prevTrack} seekBy={seekBy} seekTo={seekTo} />
+          <PlayerScreen ui={ui} player={player} onClose={() => setPlayerFull(false)} togglePlay={togglePlay} nextTrack={nextTrack} prevTrack={prevTrack} seekBy={seekBy} seekTo={seekTo} queue={S.tracks.filter((t) => t.url)} onJump={jumpTo} />
         </Modal>
 
         <Modal visible={!!pinPrompt} transparent animationType="fade">
@@ -1503,10 +1631,10 @@ const st = StyleSheet.create({
   progressFill: { height: 8, borderRadius: 4 },
   progressTrackSm: { height: 4, borderRadius: 2, overflow: 'hidden', marginTop: 4 },
   progressFillSm: { height: 4, borderRadius: 2 },
-  miniPlayer: { position: 'absolute', bottom: 64, left: 12, right: 12, flexDirection: 'row', alignItems: 'center', borderRadius: 16, borderWidth: 1, padding: 10 },
+  miniPlayer: { position: 'absolute', bottom: 76, left: 12, right: 12, flexDirection: 'row', alignItems: 'center', borderRadius: 16, borderWidth: 1, padding: 10 },
   miniIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  tabBar: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', borderTopWidth: 1, paddingTop: 8, paddingBottom: 10 },
-  tabBtn: { flex: 1, alignItems: 'center', paddingVertical: 6 },
+  tabBar: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', borderTopWidth: 1, paddingTop: 8, paddingBottom: 16 },
+  tabBtn: { flex: 1, alignItems: 'center', paddingVertical: 6, borderRadius: 12, marginHorizontal: 4 },
   modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', alignItems: 'center', justifyContent: 'center', padding: 24 },
   modalCard: { borderRadius: 16, borderWidth: 1, padding: 20, width: '100%', maxWidth: 340 },
   pinInput: { borderWidth: 1, borderRadius: 10, padding: 10, fontSize: 22, textAlign: 'center', letterSpacing: 8 },
