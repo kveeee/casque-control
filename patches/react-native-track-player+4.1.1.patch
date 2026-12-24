@@ -86,7 +86,7 @@ index 9d6d869..864f116 100644
 +                val max = range[1].toInt()
 +                for (i in 0 until eq.numberOfBands) {
 +                    val milli = (if (i < gainsDb.size) gainsDb[i] * 100 else 0).coerceIn(min, max)
-+                    eq.setBandLevel(i.toShort(), milli)
++                    eq.setBandLevel(i.toShort(), milli.toShort())
 +                }
 +            }
 +            true
@@ -100,7 +100,7 @@ index 9d6d869..864f116 100644
 +            val sid = getAudioSessionId()
 +            if (sid <= 0) return null
 +            val e = android.media.audiofx.Equalizer(0, sid)
-+            val out = IntArray(e.numberOfBands)
++            val out = IntArray(e.numberOfBands.toInt())
 +            for (i in 0 until e.numberOfBands) out[i] = e.getCenterFreq(i.toShort()) / 1000
 +            e.release()
 +            out
