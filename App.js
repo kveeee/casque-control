@@ -148,7 +148,9 @@ function Chip({ ui, active, children, onPress }) {
   return (
     <TouchableOpacity
       onPress={onPress}
-      style={[st.chip, active ? { backgroundColor: ui.a.mid } : { backgroundColor: 'transparent', borderColor: ui.g.chip, borderWidth: 1 }]}
+      accessibilityRole="button"
+      accessibilityState={{ selected: !!active }}
+      style={[st.chip, { minHeight: 44, justifyContent: 'center' }, active ? { backgroundColor: ui.a.mid } : { backgroundColor: 'transparent', borderColor: ui.g.chip, borderWidth: 1 }]}
     >
       <Text style={{ fontSize: 12, color: active ? ui.a.onAccent : ui.g.sub, fontWeight: active ? '600' : '400' }}>{children}</Text>
     </TouchableOpacity>
@@ -226,10 +228,10 @@ function Section({ ui, icon, title, sub, children }) {
 
 function ToggleRow({ ui, label, desc, value, onChange, disabled }) {
   return (
-    <View style={st.rowBetween}>
+    <View style={[st.rowBetween, { paddingVertical: 10 }]}>
       <View style={{ flex: 1, paddingRight: 10 }}>
         <Text style={{ fontSize: 14, color: ui.g.txt }}>{label}</Text>
-        {desc ? <Text style={{ fontSize: 11, color: ui.g.sub }}>{desc}</Text> : null}
+        {desc ? <Text style={{ fontSize: 12, color: ui.g.sub, marginTop: 2, lineHeight: 16 }}>{desc}</Text> : null}
       </View>
       <Sw ui={ui} checked={value} onChange={onChange} disabled={disabled} />
     </View>
@@ -1866,11 +1868,13 @@ export default function App() {
                 </View>
               </View>
             </TouchableOpacity>
-            <TouchableOpacity onPress={togglePlay} accessibilityLabel={player.playing ? 'Pause' : 'Lecture'}>
-              <Text style={{ fontSize: 16, color: ui.a.text, paddingHorizontal: 6 }}>{player.playing ? '❚❚' : '▶'}</Text>
+            <TouchableOpacity onPress={togglePlay} accessibilityLabel={player.playing ? 'Pause' : 'Lecture'}
+              style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ fontSize: 18, color: ui.a.text }}>{player.playing ? '❚❚' : '▶'}</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={nextTrack} accessibilityLabel="Morceau suivant">
-              <Text style={{ fontSize: 14, color: ui.g.sub, paddingHorizontal: 6 }}>⏭</Text>
+            <TouchableOpacity onPress={nextTrack} accessibilityLabel="Morceau suivant"
+              style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ fontSize: 16, color: ui.g.sub }}>⏭</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -1951,7 +1955,7 @@ const st = StyleSheet.create({
   rowStart: { flexDirection: 'row', alignItems: 'center' },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap' },
   chip: { borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8, marginRight: 6, marginBottom: 6 },
-  accentBtn: { borderRadius: 12, paddingVertical: 12, paddingHorizontal: 16, alignItems: 'center' },
+  accentBtn: { borderRadius: 12, paddingVertical: 12, paddingHorizontal: 16, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
   iconBox: { width: 42, height: 42, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   pillBtn: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 6 },
   plusBtn: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
@@ -1975,8 +1979,8 @@ const st = StyleSheet.create({
   progressFillSm: { height: 4, borderRadius: 2 },
   miniPlayer: { position: 'absolute', bottom: 76, left: 12, right: 12, flexDirection: 'row', alignItems: 'center', borderRadius: 16, borderWidth: 1, padding: 10 },
   miniIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  tabBar: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', borderTopWidth: 1, paddingTop: 8, paddingBottom: 16 },
-  tabBtn: { flex: 1, alignItems: 'center', paddingVertical: 6, borderRadius: 12, marginHorizontal: 4 },
+  tabBar: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', borderTopWidth: 1, paddingTop: 8, paddingBottom: 20 },
+  tabBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 56, borderRadius: 12, marginHorizontal: 4 },
   modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', alignItems: 'center', justifyContent: 'center', padding: 24 },
   modalCard: { borderRadius: 16, borderWidth: 1, padding: 20, width: '100%', maxWidth: 340 },
   pinInput: { borderWidth: 1, borderRadius: 10, padding: 10, fontSize: 22, textAlign: 'center', letterSpacing: 8 },
