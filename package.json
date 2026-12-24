@@ -17,7 +17,7 @@
     "react-native": "0.76.5",
     "react-native-ble-plx": "3.2.1",
     "react-native-track-player": "4.1.1",
-    "expo-sharing": "~13.0.7",
+    "expo-sharing": "~13.0.3",
     "patch-package": "^8.0.0"
   }
 }
