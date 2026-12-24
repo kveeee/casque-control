@@ -19,6 +19,9 @@ try { CasqueAudio = require('./modules/casque-audio').default; } catch (e) {}
 try { const _m = require('react-native-track-player'); TrackPlayer = _m.default || _m; RNTPE = _m; } catch (e) {}
 let SecureStore = null;
 try { SecureStore = require('expo-secure-store'); } catch (e) {}
+let LinearGradient = null;
+try { LinearGradient = require('expo-linear-gradient'); } catch (e) {}
+const LGView = LinearGradient ? LinearGradient.LinearGradient : null;
 if (TrackPlayer && TrackPlayer.registerPlaybackService) {
   TrackPlayer.registerPlaybackService(() => async (data) => {
     const ev = data && data.type;
@@ -125,7 +128,7 @@ const DEFAULT_STATE = {
   eqOn: true,
   bgUri: '',
   bgOn: false,
-  bgGrad: 1,
+  bgGrad: 3,
   coverLookup: false,
   volume: 60,
   maxVolume: 85,
@@ -302,10 +305,30 @@ function MatRow({ ui, status, icon, title, desc }) {
   );
 }
 
+// En-tete de page commun : meme structure visuelle sur tous les onglets
+// (echelle d'espacement contrainte : 4 / 8 / 12 / 14 / 16 - Refactoring UI)
+function PageHead({ ui, icon, title, sub }) {
+  return (
+    <View style={{ marginBottom: 14 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <View style={{ width: 34, height: 34, borderRadius: 10, backgroundColor: ui.g.soft, borderWidth: 1, borderColor: ui.g.chip, alignItems: 'center', justifyContent: 'center', marginRight: 10 }}>
+          <Text style={{ fontSize: 16 }}>{icon}</Text>
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={{ fontSize: 20, fontWeight: '700', color: ui.g.txt }}>{title}</Text>
+          {sub ? <Text style={{ fontSize: 12, color: ui.g.sub, marginTop: 2 }}>{sub}</Text> : null}
+        </View>
+      </View>
+      <View style={{ height: 1, backgroundColor: ui.g.line, marginTop: 10 }} />
+    </View>
+  );
+}
+
 function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, openTab }) {
   const list = (outputs || []).length ? outputs : (connected ? [{ name: deviceName || 'Casque', type: 'A2DP', bluetooth: true }] : []);
   return (
     <View>
+      <PageHead ui={ui} icon="📱" title="Appareil" sub="Ton casque, tes écouteurs, tes sorties audio" />
       <Card ui={ui} style={{ marginBottom: 12, borderColor: connected ? ui.a.mid : ui.g.line }}>
         <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 8 }}>📱 Appareils audio</Text>
         {list.length === 0 ? (
@@ -483,6 +506,7 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
 
   return (
     <View>
+      <PageHead ui={ui} icon="🎵" title="Musique" sub="Ta bibliothèque locale — moods, files et lecture" />
       <Card ui={ui} style={{ marginBottom: 12, borderColor: ui.a.mid }}>
         <Text style={{ fontSize: 11, color: ui.g.sub, textAlign: 'center', marginBottom: 8 }}>Mood du moment</Text>
         <View style={[st.chipWrap, { justifyContent: 'center' }]}>
@@ -596,7 +620,10 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
           <Card key={t.id} ui={ui} style={{ marginBottom: 8, borderColor: isPlaying ? ui.a.mid : ui.g.line }}>
             <View style={st.rowStart}>
               <TouchableOpacity onPress={() => (isPlaying ? togglePlay() : play(t))}
-                style={[st.playBtn, { backgroundColor: isPlaying ? ui.a.mid : ui.g.soft, borderColor: ui.g.chip }]}>
+                style={[st.playBtn, { backgroundColor: isPlaying ? ui.a.mid : ui.g.soft, borderColor: ui.g.chip, overflow: 'hidden' }]}>
+                {isPlaying && LGView ? (
+                  <LGView pointerEvents="none" style={StyleSheet.absoluteFill} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} colors={[ui.a.light, ui.a.mid]} />
+                ) : null}
                 <Text style={{ fontSize: 14, color: isPlaying ? ui.a.onAccent : ui.g.sub }}>{isPlaying ? '❚❚' : '▶'}</Text>
               </TouchableOpacity>
               <TouchableOpacity style={{ flex: 1, marginLeft: 10 }} onPress={() => {
@@ -969,6 +996,8 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
   }
   return (
     <View>
+      <PageHead ui={ui} icon="⚙️" title="Réglages" sub="Protection auditive, thème et données" />
+      <PageHead ui={ui} icon="☝️" title="Touches" sub="Gestes et raccourcis configurables" />
       <Section ui={ui} icon="🎨" title="Apparence" sub="Couleur d'accent et nuances de gris">
         <Text style={{ fontSize: 11, color: ui.g.sub, marginBottom: 6 }}>Couleur d'accent</Text>
         <View style={[st.grid7, { marginBottom: 10 }]}>
@@ -991,9 +1020,9 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
         <View style={{ marginTop: 10 }}>
           <Text style={{ fontSize: 11, color: ui.g.sub, marginBottom: 6 }}>Dégradé d'ambiance</Text>
           <View style={st.chipWrap}>
-            {[0, 1, 2].map((g) => (
+            {[0, 1, 2, 3].map((g) => (
               <Chip key={g} ui={ui} active={S.bgGrad === g} onPress={() => set({ bgGrad: g })}>
-                {g === 0 ? 'Aucun' : g === 1 ? 'Doux en haut' : 'Doux en bas'}
+                {g === 0 ? 'Aucun' : g === 1 ? 'Haut' : g === 2 ? 'Bas' : 'Plein'}
               </Chip>
             ))}
           </View>
@@ -1670,9 +1699,26 @@ export default function App() {
         </View>
       ) : null}
       {S.bgGrad > 0 ? (
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          <View style={{ position: 'absolute', left: 0, right: 0, [S.bgGrad === 1 ? 'top' : 'bottom']: 0, height: '42%', backgroundColor: hsla(ui.hue, 65, 45, ui.dark ? 0.16 : 0.12) }} />
-        </View>
+        LGView ? (
+          <LGView
+            pointerEvents="none"
+            style={StyleSheet.absoluteFill}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 0, y: 1 }}
+            locations={S.bgGrad === 3 ? [0, 0.42, 0.55, 1] : [0, 1]}
+            colors={
+              S.bgGrad === 1
+                ? [hsla(ui.hue, 60, 45, ui.dark ? 0.22 : 0.14), 'transparent']
+                : S.bgGrad === 2
+                ? ['transparent', hsla(ui.hue, 60, 45, ui.dark ? 0.24 : 0.15)]
+                : [hsla(ui.hue, 60, 45, ui.dark ? 0.24 : 0.15), 'transparent', 'transparent', hsla(ui.hue, 55, 40, ui.dark ? 0.26 : 0.17)]
+            }
+          />
+        ) : (
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: '42%', backgroundColor: hsla(ui.hue, 65, 45, ui.dark ? 0.16 : 0.12), opacity: 0.7 }} />
+          </View>
+        )
       ) : null}
       <SafeAreaView style={{ flex: 1 }}>
         <View style={st.header}>
@@ -1693,7 +1739,10 @@ export default function App() {
         </ScrollView>
 
         {player.track && (
-          <View style={[st.miniPlayer, { backgroundColor: ui.g.c1, borderColor: ui.a.mid }]}>
+          <View style={[st.miniPlayer, { backgroundColor: ui.g.c1, borderColor: ui.a.mid, overflow: 'hidden' }]}>
+            {LGView ? (
+              <LGView pointerEvents="none" style={StyleSheet.absoluteFill} start={{ x: 0, y: 0 }} end={{ x: 0, y: 1 }} colors={[hsla(ui.hue, 40, ui.dark ? 20 : 97, 1), hsla(ui.hue, 40, ui.dark ? 13 : 90, 1)]} />
+            ) : null}
             <TouchableOpacity style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }} onPress={openPlayer} accessibilityLabel="Ouvrir le lecteur">
               <View style={[st.miniIcon, { backgroundColor: ui.a.mid }]}>
                 <Text style={{ fontSize: 13, color: ui.a.onAccent }}>♪</Text>
