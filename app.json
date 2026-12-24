@@ -2,7 +2,7 @@
   "expo": {
     "name": "Déclic",
     "slug": "casque-control",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#070606",

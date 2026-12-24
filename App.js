@@ -8,13 +8,25 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 let BleManager = null;
 let DocumentPicker = null;
 let TrackPlayer = null;
+let RNTPE = null;
 try { BleManager = require('react-native-ble-plx').BleManager; } catch (e) {}
 try { DocumentPicker = require('expo-document-picker'); } catch (e) {}
-try { TrackPlayer = require('react-native-track-player').default; } catch (e) {}
+try { const _m = require('react-native-track-player'); TrackPlayer = _m.default || _m; RNTPE = _m; } catch (e) {}
 let SecureStore = null;
 try { SecureStore = require('expo-secure-store'); } catch (e) {}
 if (TrackPlayer && TrackPlayer.registerPlaybackService) {
-  TrackPlayer.registerPlaybackService(() => async () => {});
+  TrackPlayer.registerPlaybackService(() => async (data) => {
+    const ev = data && data.type;
+    try {
+      if (ev === 'play') await TrackPlayer.play();
+      else if (ev === 'pause') await TrackPlayer.pause();
+      else if (ev === 'skipToNext') await TrackPlayer.skipToNext();
+      else if (ev === 'skipToPrevious') await TrackPlayer.skipToPrevious();
+      else if (ev === 'seek') await TrackPlayer.seekTo(data.position);
+      else if (ev === 'stop') await TrackPlayer.reset();
+      else if (ev === 'setVolume') await TrackPlayer.setVolume(data.volume);
+    } catch (e) {}
+  });
 }
 
 const STORAGE_KEY = 'cc_state_v2';
@@ -483,7 +495,7 @@ function AudioScreen({ ui, S, set, eqLocked }) {
   );
 }
 
-function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTrack }) {
+function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTrack, prevTrack, seekBy, seekTo, openPlayer }) {
   const [moodFilter, setMoodFilter] = useState(null);
   const [showAdd, setShowAdd] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -529,7 +541,7 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
             <Chip key={m} ui={ui} active={player.track && player.track.mood === m}
               onPress={() => {
                 const list = S.tracks.filter((t) => t.mood === m);
-                if (list.length) play(list[0]);
+                if (list.length) play(list[0], list);
                 else Alert.alert('Vide', 'Aucun morceau dans ce mood.');
               }}>
               {e} {m}
@@ -617,12 +629,15 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
                 style={[st.playBtn, { backgroundColor: isPlaying ? ui.a.mid : ui.g.soft, borderColor: ui.g.chip }]}>
                 <Text style={{ fontSize: 14, color: isPlaying ? ui.a.onAccent : ui.g.sub }}>{isPlaying ? '❚❚' : '▶'}</Text>
               </TouchableOpacity>
-              <View style={{ flex: 1, marginLeft: 10 }}>
+              <TouchableOpacity style={{ flex: 1, marginLeft: 10 }} onPress={() => {
+                if (player.track && player.track.id === t.id) { if (openPlayer) openPlayer(); }
+                else play(t);
+              }}>
                 <Text style={{ fontSize: 14, fontWeight: '500', color: ui.g.txt }} numberOfLines={1}>{t.title}</Text>
                 <Text style={{ fontSize: 11, color: ui.g.sub }} numberOfLines={1}>
-                  {t.artist} · {MOODS[t.mood]} {t.mood}{t.url ? ' · 📁' : ''}{t.demo ? ' · 🔇 démo' : ''}
+                  {t.artist} · {MOODS[t.mood]} {t.mood}{t.url ? ' · 📁' : ''}{t.demo ? ' · 🔇 démo' : ''}{player.track && player.track.id === t.id ? ' · en cours' : ''}
                 </Text>
-              </View>
+              </TouchableOpacity>
               <TouchableOpacity onPress={() => set({ tracks: S.tracks.map((x) => (x.id === t.id ? { ...x, fav: !x.fav } : x)) })}>
                 <Text style={{ fontSize: 16, color: t.fav ? ui.a.light : ui.g.chip }}>♥</Text>
               </TouchableOpacity>
@@ -639,6 +654,90 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
         </Card>
       )}
     </View>
+  );
+}
+
+function fmtTime(s) {
+  if (!s || s < 0) s = 0;
+  const m = Math.floor(s / 60);
+  const sec = Math.floor(s % 60);
+  return m + ':' + (sec < 10 ? '0' : '') + sec;
+}
+
+function PlayerScreen({ ui, player, onClose, togglePlay, nextTrack, prevTrack, seekBy, seekTo }) {
+  const dur = player.duration || 0;
+  const pos = player.position || 0;
+  const trackW = useRef(0);
+  const [dragX, setDragX] = useState(null);
+  const pan = useRef(PanResponder.create({
+    onStartShouldSetPanResponder: () => dur > 0,
+    onMoveShouldSetPanResponder: () => dur > 0,
+    onPanResponderGrant: (e) => { if (dur > 0) setDragX(Math.min(Math.max(0, e.nativeEvent.locationX), trackW.current || 9999)); },
+    onPanResponderMove: (e) => { if (dur > 0) setDragX(Math.min(Math.max(0, e.nativeEvent.locationX), trackW.current || 9999)); },
+    onPanResponderRelease: (e) => {
+      if (dur > 0 && trackW.current > 0) {
+        const x = Math.min(Math.max(0, e.nativeEvent.locationX), trackW.current);
+        seekTo(Math.round((x / trackW.current) * dur));
+      }
+      setDragX(null);
+    },
+  })).current;
+  const ratio = dragX != null && trackW.current > 0 ? Math.min(1, dragX / trackW.current) : (dur > 0 ? Math.min(1, pos / dur) : 0);
+  const shown = dragX != null && trackW.current > 0 ? Math.round(ratio * dur) : pos;
+  const t = player.track || {};
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: ui.g.bg }}>
+      <View style={{ flex: 1, paddingHorizontal: 24, justifyContent: 'space-between', paddingBottom: 24 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'center', paddingTop: 10 }}>
+          <TouchableOpacity onPress={onClose} accessibilityLabel="Fermer le lecteur" style={{ paddingHorizontal: 20, paddingVertical: 6 }}>
+            <Text style={{ fontSize: 22, color: ui.g.sub }}>▾</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={{ alignItems: 'center' }}>
+          <View style={{ width: 240, height: 240, borderRadius: 28, backgroundColor: ui.a.mid, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 20, elevation: 8 }}>
+            <Text style={{ fontSize: 84, color: ui.a.onAccent }}>♪</Text>
+          </View>
+          <Text style={{ fontSize: 22, fontWeight: '700', color: ui.g.txt, marginTop: 26, textAlign: 'center' }} numberOfLines={2}>{t.title || '—'}</Text>
+          <Text style={{ fontSize: 14, color: ui.g.sub, marginTop: 6 }}>{t.artist || ''}</Text>
+        </View>
+        <View>
+          <View
+            onLayout={(e) => { trackW.current = e.nativeEvent.layout.width; }}
+            style={{ height: 34, justifyContent: 'center' }}
+            {...pan.panHandlers}
+          >
+            <View style={{ height: 8, borderRadius: 4, backgroundColor: ui.g.chip, overflow: 'hidden' }}>
+              <View style={{ height: 8, borderRadius: 4, width: Math.round(ratio * 100) + '%', backgroundColor: ui.a.mid }} />
+            </View>
+          </View>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 }}>
+            <Text style={{ fontSize: 12, color: ui.g.sub }}>{fmtTime(shown)}</Text>
+            <Text style={{ fontSize: 12, color: ui.g.sub }}>{dur > 0 ? fmtTime(dur) : '--:--'}</Text>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 14 }}>
+            <TouchableOpacity onPress={prevTrack} accessibilityLabel="Précédent" style={{ padding: 16 }}>
+              <Text style={{ fontSize: 24, color: ui.g.txt }}>⏮</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => seekBy(-5)} accessibilityLabel="Reculer de 5 secondes" style={{ padding: 16 }}>
+              <Text style={{ fontSize: 20, color: ui.g.txt }}>5◀</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={togglePlay} accessibilityLabel={player.playing ? 'Pause' : 'Lecture'}
+              style={{ width: 78, height: 78, borderRadius: 39, backgroundColor: ui.a.mid, alignItems: 'center', justifyContent: 'center', marginHorizontal: 10 }}>
+              <Text style={{ fontSize: 30, color: ui.a.onAccent }}>{player.playing ? '❚❚' : '▶'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => seekBy(5)} accessibilityLabel="Avancer de 5 secondes" style={{ padding: 16 }}>
+              <Text style={{ fontSize: 20, color: ui.g.txt }}>▶5</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={nextTrack} accessibilityLabel="Suivant" style={{ padding: 16 }}>
+              <Text style={{ fontSize: 24, color: ui.g.txt }}>⏭</Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={{ fontSize: 11, color: ui.g.sub, textAlign: 'center', marginTop: 10 }}>
+            {dur > 0 ? 'Glisse la barre pour te déplacer dans le morceau' : 'Glisse dès que le son démarre'}
+          </Text>
+        </View>
+      </View>
+    </SafeAreaView>
   );
 }
 
@@ -996,7 +1095,8 @@ export default function App() {
   const [connected, setConnState] = useState(false);
   const [deviceName, setDeviceName] = useState(null);
   const [battery, setBattery] = useState(null);
-  const [player, setPlayerState] = useState({ track: null, playing: false, progress: 0, sleepMin: 0 });
+  const [player, setPlayerState] = useState({ track: null, playing: false, progress: 0, sleepMin: 0, position: 0, duration: 0 });
+  const [playerFull, setPlayerFull] = useState(false);
   const [pinPrompt, setPinPrompt] = useState(null);
   const [pinInput, setPinInput] = useState('');
   const bleRef = useRef(null);
@@ -1035,8 +1135,34 @@ export default function App() {
   }, []);
 
   const scheme = useColorScheme();
+
+  // Synchronisation avec le moteur audio natif (écran verrouillé, fin de file, etc.)
+  useEffect(() => {
+    if (!TrackPlayer || !TrackPlayer.addEventListener || !RNTPE || !RNTPE.Event) return;
+    const E = RNTPE.Event;
+    const ST = RNTPE.State;
+    const subs = [
+      TrackPlayer.addEventListener(E.PlaybackState, (ev) => {
+        const s = ev && ev.state;
+        if (s === ST.Playing) setPlayer({ playing: true });
+        else if (s === ST.Paused || s === ST.Stopped || s === ST.Idle) setPlayer({ playing: false });
+      }),
+      TrackPlayer.addEventListener(E.PlaybackActiveTrackChanged, (ev) => {
+        const idx = ev && ev.index;
+        if (idx == null) return;
+        TrackPlayer.getTrack(idx).then((tr) => {
+          if (!tr) return;
+          setPlayer((p) => {
+            if (p.track && String(p.track.id) === String(tr.id)) return p;
+            return { ...p, track: { ...(p.track || { src: 'file' }), id: tr.id, title: tr.title, artist: tr.artist }, progress: 0, position: 0, duration: 0 };
+          });
+        }).catch(() => {});
+      }),
+    ];
+    return () => subs.forEach((s) => { try { s.remove(); } catch (e) {} });
+  }, [setPlayer]);
+
   const ui = useMemo(() => {
-    const hue = S.accentName === 'Custom' ? S.customHue : (ACCENTS[S.accentName] != null ? ACCENTS[S.accentName] : 45);
     const grayName = S.themeAuto && scheme === 'light' ? 'Porcelaine' : S.grayName;
     return { a: buildAccent(hue), g: GRAYS[grayName] || GRAYS['Nuit profonde'], accentName: S.accentName, dark: grayName !== 'Porcelaine' };
   }, [S.accentName, S.customHue, S.grayName, S.themeAuto, scheme]);
@@ -1079,7 +1205,7 @@ export default function App() {
     }
   }
 
-  async function play(t) {
+  async function play(t, queueList) {
     const L = S.limits;
     if (L.scheduleOn && !L.days[(new Date().getDay() + 6) % 7]) {
       Alert.alert('Créneau horaire', 'La lecture est bloquée hors des jours autorisés.');
@@ -1090,11 +1216,16 @@ export default function App() {
       Alert.alert('Quota atteint', "Objectif de " + L.dailyLimit + " min atteint aujourd'hui.");
       return;
     }
-    setPlayer({ track: t, playing: true, progress: 0 });
+    setPlayer({ track: t, playing: true, progress: 0, position: 0, duration: 0 });
     if (t.url && TrackPlayer) {
       try {
         await TrackPlayer.reset();
-        await TrackPlayer.add({ id: String(t.id), url: t.url, title: t.title, artist: t.artist });
+        const src = (queueList && queueList.length ? queueList : S.tracks).filter((x) => x && x.url);
+        const q = src.map((x) => ({ id: String(x.id), url: x.url, title: x.title, artist: x.artist }));
+        let idx = q.findIndex((x) => x.id === String(t.id));
+        if (idx < 0) { q.push({ id: String(t.id), url: t.url, title: t.title, artist: t.artist }); idx = q.length - 1; }
+        await TrackPlayer.add(q);
+        await TrackPlayer.skip(idx);
         await TrackPlayer.setVolume(Math.min(S.volume, S.maxVolume) / 100);
         await TrackPlayer.play();
       } catch (e) {}
@@ -1111,10 +1242,52 @@ export default function App() {
   }
 
   function nextTrack() {
+    if (player.track && player.track.url && TrackPlayer) {
+      TrackPlayer.skipToNext().catch(() => {});
+      return;
+    }
     const list = S.tracks;
     if (!list.length || !player.track) return;
     const i = list.findIndex((x) => x.id === player.track.id);
     play(list[(i + 1) % list.length]);
+  }
+
+  function prevTrack() {
+    if (player.track && player.track.url && TrackPlayer) {
+      if ((player.position || 0) > 3) {
+        TrackPlayer.seekTo(0).catch(() => {});
+        return;
+      }
+      TrackPlayer.skipToPrevious().catch(() => {});
+      return;
+    }
+    const list = S.tracks;
+    if (!list.length || !player.track) return;
+    const i = list.findIndex((x) => x.id === player.track.id);
+    play(list[(i - 1 + list.length) % list.length]);
+  }
+
+  function seekBy(d) {
+    if (player.track && player.track.url && TrackPlayer) {
+      TrackPlayer.getProgress().then((pr) => {
+        const cur = pr && pr.duration > 0 ? pr.position : (player.position || 0);
+        const dur = pr && pr.duration > 0 ? pr.duration : (player.duration || 0);
+        const target = Math.min(Math.max(0, cur + d), dur > 0 ? dur : cur + d);
+        TrackPlayer.seekTo(target).catch(() => {});
+        setPlayer({ position: target, progress: dur > 0 ? Math.round((target / dur) * 100) : player.progress });
+      }).catch(() => {});
+    }
+  }
+
+  function seekTo(sec) {
+    if (player.track && player.track.url && TrackPlayer) {
+      TrackPlayer.seekTo(sec).catch(() => {});
+      setPlayer((p) => ({ ...p, position: sec, progress: p.duration > 0 ? Math.round((sec / p.duration) * 100) : p.progress }));
+    }
+  }
+
+  function openPlayer() {
+    if (player.track) setPlayerFull(true);
   }
 
   function setConnected(v, name) {
@@ -1134,7 +1307,7 @@ export default function App() {
     const iv = setInterval(() => {
       if (player.track && player.track.url && TrackPlayer && TrackPlayer.getProgress) {
         TrackPlayer.getProgress().then((pr) => {
-          if (pr && pr.duration > 0) setPlayer({ progress: Math.round((pr.position / pr.duration) * 100) });
+          if (pr && pr.duration > 0) setPlayer({ position: pr.position, duration: pr.duration, progress: Math.round((pr.position / pr.duration) * 100) });
         }).catch(() => {});
       } else {
         setPlayer((p) => ({ ...p, progress: (p.progress + 1) % 100 }));
@@ -1201,7 +1374,7 @@ export default function App() {
   const screens = {
     casque: <CasqueScreen ui={ui} connected={connected} setConnected={setConnected} deviceName={deviceName} battery={battery} />,
     audio: <AudioScreen ui={ui} S={S} set={set} eqLocked={S.limits.eqLocked} />,
-    musique: <MusiqueScreen ui={ui} S={S} set={set} player={player} setPlayer={setPlayer} play={play} togglePlay={togglePlay} nextTrack={nextTrack} />,
+    musique: <MusiqueScreen ui={ui} S={S} set={set} player={player} setPlayer={setPlayer} play={play} togglePlay={togglePlay} nextTrack={nextTrack} prevTrack={prevTrack} seekBy={seekBy} seekTo={seekTo} openPlayer={openPlayer} />,
     touches: <TouchesScreen ui={ui} S={S} set={set} requirePin={requirePin} />,
     reglages: <ReglagesScreen ui={ui} S={S} set={set} requirePin={requirePin} onReset={resetAll} />,
   };
@@ -1220,7 +1393,7 @@ export default function App() {
       <SafeAreaView style={{ flex: 1 }}>
         <View style={st.header}>
           <View>
-            <Text style={[st.logo, { color: ui.a.light }]}>CASQUE CONTROL</Text>
+            <Text style={[st.logo, { color: ui.a.light }]}>DÉCLIC</Text>
             <Text style={{ fontSize: 11, color: ui.g.sub }}>
               {connected ? (deviceName || 'Casque') + ' · Connecté' : 'Casque non connecté'}
             </Text>
@@ -1228,25 +1401,27 @@ export default function App() {
           <View style={[st.dot, { backgroundColor: connected ? ui.a.light : ui.g.chip }]} />
         </View>
 
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 150 }}>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 170 }}>
           {screens[tab]}
         </ScrollView>
 
         {player.track && (
           <View style={[st.miniPlayer, { backgroundColor: ui.g.c1, borderColor: ui.a.mid }]}>
-            <View style={[st.miniIcon, { backgroundColor: ui.a.mid }]}>
-              <Text style={{ fontSize: 13, color: ui.a.onAccent }}>♪</Text>
-            </View>
-            <View style={{ flex: 1, marginHorizontal: 10 }}>
-              <Text style={{ fontSize: 12, fontWeight: '500', color: ui.g.txt }} numberOfLines={1}>{player.track.title}</Text>
-              <View style={[st.progressTrackSm, { backgroundColor: ui.g.chip }]}>
-                <View style={[st.progressFillSm, { width: player.progress + '%', backgroundColor: ui.a.mid }]} />
+            <TouchableOpacity style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }} onPress={openPlayer} accessibilityLabel="Ouvrir le lecteur">
+              <View style={[st.miniIcon, { backgroundColor: ui.a.mid }]}>
+                <Text style={{ fontSize: 13, color: ui.a.onAccent }}>♪</Text>
               </View>
-            </View>
+              <View style={{ flex: 1, marginHorizontal: 10 }}>
+                <Text style={{ fontSize: 12, fontWeight: '500', color: ui.g.txt }} numberOfLines={1}>{player.track.title}</Text>
+                <View style={[st.progressTrackSm, { backgroundColor: ui.g.chip }]}>
+                  <View style={[st.progressFillSm, { width: player.progress + '%', backgroundColor: ui.a.mid }]} />
+                </View>
+              </View>
+            </TouchableOpacity>
             <TouchableOpacity onPress={togglePlay} accessibilityLabel={player.playing ? 'Pause' : 'Lecture'}>
               <Text style={{ fontSize: 16, color: ui.a.light, paddingHorizontal: 6 }}>{player.playing ? '❚❚' : '▶'}</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={nextTrack}>
+            <TouchableOpacity onPress={nextTrack} accessibilityLabel="Morceau suivant">
               <Text style={{ fontSize: 14, color: ui.g.sub, paddingHorizontal: 6 }}>⏭</Text>
             </TouchableOpacity>
           </View>
@@ -1260,6 +1435,10 @@ export default function App() {
             </TouchableOpacity>
           ))}
         </View>
+
+        <Modal visible={playerFull} animationType="slide">
+          <PlayerScreen ui={ui} player={player} onClose={() => setPlayerFull(false)} togglePlay={togglePlay} nextTrack={nextTrack} prevTrack={prevTrack} seekBy={seekBy} seekTo={seekTo} />
+        </Modal>
 
         <Modal visible={!!pinPrompt} transparent animationType="fade">
           <View style={st.modalBg}>
@@ -1323,7 +1502,7 @@ const st = StyleSheet.create({
   progressFill: { height: 8, borderRadius: 4 },
   progressTrackSm: { height: 4, borderRadius: 2, overflow: 'hidden', marginTop: 4 },
   progressFillSm: { height: 4, borderRadius: 2 },
-  miniPlayer: { position: 'absolute', bottom: 58, left: 12, right: 12, flexDirection: 'row', alignItems: 'center', borderRadius: 16, borderWidth: 1, padding: 10 },
+  miniPlayer: { position: 'absolute', bottom: 64, left: 12, right: 12, flexDirection: 'row', alignItems: 'center', borderRadius: 16, borderWidth: 1, padding: 10 },
   miniIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   tabBar: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', borderTopWidth: 1, paddingTop: 8, paddingBottom: 10 },
   tabBtn: { flex: 1, alignItems: 'center', paddingVertical: 6 },
