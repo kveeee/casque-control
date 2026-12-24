@@ -26,6 +26,9 @@ jobs:
       - name: Installer les dependances
         run: npm install --legacy-peer-deps
 
+      - name: Tests (tags ID3 + contraste WCAG)
+        run: node tests/run.js
+
       - name: Generer le projet Android
         run: npx expo prebuild -p android --clean --no-install
 

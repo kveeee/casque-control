@@ -1,0 +1,136 @@
+// Tests Déclic — exécutés en CI (node tests/run.js) AVANT chaque build.
+// 1) Lecteur de tags ID3  2) Nettoyage des titres  3) Contraste WCAG de la palette.
+'use strict';
+const assert = require('assert');
+const { readAudioTags, parseId3v1, cleanTrackTitle, b64ToBytes } = require('../lib/metadata');
+const { GRAYS, buildAccent, wcagRatio } = require('../lib/palette');
+
+let passed = 0;
+function T(name, fn) {
+  try { fn(); passed++; console.log('  ok - ' + name); }
+  catch (e) { console.error('  ECHEC - ' + name + ' : ' + e.message); process.exitCode = 1; }
+}
+function b64(bytes) { return Buffer.from(bytes).toString('base64'); }
+function textFrame(id, encByte, bodyBytes, ver) {
+  const size = bodyBytes.length + 1;
+  const sz = ver === 4
+    ? [(size >> 21) & 0x7f, (size >> 14) & 0x7f, (size >> 7) & 0x7f, size & 0x7f]
+    : [(size >> 24) & 0xff, (size >> 16) & 0xff, (size >> 8) & 0xff, size & 0xff];
+  return [...Buffer.from(id, 'latin1'), ...sz, 0, 0, encByte, ...bodyBytes];
+}
+
+console.log('== Tags ID3 ==');
+// ID3v2.3, latin1
+{
+  const frames = textFrame('TIT2', 0, [...Buffer.from('Blinding Lights', 'latin1')])
+    .concat(textFrame('TPE1', 0, [...Buffer.from('The Weeknd', 'latin1')]));
+  const size = frames.length;
+  const head = [
+    0x49, 0x44, 0x33, 3, 0, 0,
+    (size >> 21) & 0x7f, (size >> 14) & 0x7f, (size >> 7) & 0x7f, size & 0x7f,
+    ...frames, 0, 0, 0, 0,
+  ];
+  T('ID3v2.3 latin1 : titre + artiste', () => {
+    const t = readAudioTags(b64(head), null);
+    assert.strictEqual(t.title, 'Blinding Lights');
+    assert.strictEqual(t.artist, 'The Weeknd');
+  });
+}
+// ID3v2.4, UTF-8
+{
+  const frames = textFrame('TIT2', 3, [...Buffer.from('Adieu', 'utf8')], 4)
+    .concat(textFrame('TPE1', 3, [...Buffer.from('Camille', 'utf8')], 4));
+  const size = frames.length;
+  const head = [
+    0x49, 0x44, 0x33, 4, 0, 0,
+    (size >> 21) & 0x7f, (size >> 14) & 0x7f, (size >> 7) & 0x7f, size & 0x7f,
+    ...frames,
+  ];
+  T('ID3v2.4 UTF-8', () => {
+    const t = readAudioTags(b64(head), null);
+    assert.strictEqual(t.title, 'Adieu');
+    assert.strictEqual(t.artist, 'Camille');
+  });
+}
+// ID3v2.3 UTF-16 (BOM LE)
+{
+  const body = [0xff, 0xfe, ...Buffer.from('N\u00e9e en 1980\0', 'utf16le')];
+  const frames = textFrame('TIT2', 1, body, 3);
+  const size = frames.length;
+  const head = [
+    0x49, 0x44, 0x33, 3, 0, 0,
+    (size >> 21) & 0x7f, (size >> 14) & 0x7f, (size >> 7) & 0x7f, size & 0x7f,
+    ...frames,
+  ];
+  T('ID3v2.3 UTF-16 avec accents', () => {
+    const t = readAudioTags(b64(head), null);
+    assert.strictEqual(t.title, 'N\u00e9e en 1980');
+  });
+}
+// ID3v1 seul (fichier sans ID3v2)
+{
+  const tail = [...Buffer.from('TAG', 'latin1'), ...Buffer.from('Mon vieux son'.padEnd(30, '\0'), 'latin1'), ...Buffer.from('Groupe Inconnu'.padEnd(30, '\0'), 'latin1')];
+  while (tail.length < 128) tail.push(0);
+  T('ID3v1 (128 derniers octets)', () => {
+    const t = readAudioTags(null, b64(tail));
+    assert.strictEqual(t.title, 'Mon vieux son');
+    assert.strictEqual(t.artist, 'Groupe Inconnu');
+  });
+}
+// Pas de tag du tout
+T('Fichier sans tag -> objet vide (pas de crash)', () => {
+  const t = readAudioTags(b64([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), null);
+  assert.deepStrictEqual(t, {});
+});
+// v2 prioritaires sur v1
+{
+  const frames = textFrame('TIT2', 0, [...Buffer.from('Version v2', 'latin1')], 3);
+  const size = frames.length;
+  const head = [0x49, 0x44, 0x33, 3, 0, 0, (size >> 21) & 0x7f, (size >> 14) & 0x7f, (size >> 7) & 0x7f, size & 0x7f, ...frames];
+  const tail = [...Buffer.from('TAG', 'latin1'), ...Buffer.from('Version v1'.padEnd(30, '\0'), 'latin1'), ...Buffer.from('X'.padEnd(30, '\0'), 'latin1')];
+  while (tail.length < 128) tail.push(0);
+  T('ID3v2 prioritaire sur ID3v1', () => {
+    const t = readAudioTags(b64(head), b64(tail));
+    assert.strictEqual(t.title, 'Version v2');
+    assert.strictEqual(t.artist, 'X');
+  });
+}
+
+console.log('== Nettoyage des titres ==');
+T('Cas reels de noms de fichiers', () => {
+  assert.strictEqual(cleanTrackTitle('REC_001.mp3'), 'REC 001');
+  assert.strictEqual(cleanTrackTitle('audio_2024-11-03.mp3'), 'audio');
+  assert.strictEqual(cleanTrackTitle('03 - Mon Son.mp3'), 'Mon Son');
+  assert.strictEqual(cleanTrackTitle('Mon Son Pr\u00e9f\u00e9r\u00e9.mp3'), 'Mon Son Pr\u00e9f\u00e9r\u00e9');
+  assert.strictEqual(cleanTrackTitle(''), '');
+  assert.strictEqual(cleanTrackTitle(null), '');
+});
+
+console.log('== Contraste WCAG (les 2 themes, tous les accents) ==');
+const BODY_MIN = 4.5;   // texte courant / labels (WCAG AA)
+const LARGE_MIN = 3.0;  // texte gras sur fond d'accent (texte large AA)
+for (const [name, g] of Object.entries(GRAYS)) {
+  T(name + ' : txt/bg, txt/c1, sub/bg, sub/c1 >= ' + BODY_MIN, () => {
+    for (const [fg, bg] of [[g.txt, g.bg], [g.txt, g.c1], [g.sub, g.bg], [g.sub, g.c1]]) {
+      const r = wcagRatio(fg, bg);
+      assert.ok(r >= BODY_MIN, fg + ' sur ' + bg + ' = ' + (r && r.toFixed(2)));
+    }
+  });
+}
+const isLight = (g) => relLum(g.bg) > 0.5;
+function relLum(hex) { return require('../lib/palette').relLuminance(hex); }
+for (const hue of [0, 30, 45, 140, 155, 190, 220, 270, 350]) {
+  const a = buildAccent(hue);
+  T('Accent h=' + hue + ' : texte sur fond accent >= ' + LARGE_MIN, () => {
+    assert.ok(wcagRatio(a.onAccent, a.mid) >= LARGE_MIN, a.onAccent + ' sur ' + a.mid + ' = ' + wcagRatio(a.onAccent, a.mid).toFixed(2));
+  });
+  T('Accent h=' + hue + ' : couleur de texte adaptee au theme >= ' + BODY_MIN, () => {
+    for (const [name, g] of Object.entries(GRAYS)) {
+      const pair = isLight(g) ? a.deep : a.light;
+      const r = wcagRatio(pair, g.bg);
+      assert.ok(r >= BODY_MIN, pair + ' sur ' + name + '/' + g.bg + ' = ' + r.toFixed(2));
+    }
+  });
+}
+
+console.log(process.exitCode ? '\nECHEC : tests en echec' : '\nSUCCES : ' + passed + ' tests');

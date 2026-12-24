@@ -22,6 +22,7 @@ try { SecureStore = require('expo-secure-store'); } catch (e) {}
 let LinearGradient = null;
 try { LinearGradient = require('expo-linear-gradient'); } catch (e) {}
 const LGView = LinearGradient ? LinearGradient.LinearGradient : null;
+const { readAudioTags, cleanTrackTitle } = require('./lib/metadata');
 if (TrackPlayer && TrackPlayer.registerPlaybackService) {
   TrackPlayer.registerPlaybackService(() => async (data) => {
     const ev = data && data.type;
@@ -39,45 +40,8 @@ if (TrackPlayer && TrackPlayer.registerPlaybackService) {
 
 const STORAGE_KEY = 'cc_state_v2';
 
-function hslRgb(h, s, l) {
-  s /= 100; l /= 100;
-  const k = (n) => (n + h / 30) % 12;
-  const a = s * Math.min(l, 1 - l);
-  const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
-  return {
-    r: Math.round(255 * f(0)),
-    g: Math.round(255 * f(8)),
-    b: Math.round(255 * f(4)),
-  };
-}
-function hsl(h, s, l) {
-  const { r, g, b } = hslRgb(h, s, l);
-  return 'rgb(' + r + ',' + g + ',' + b + ')';
-}
-function hsla(h, s, l, a) {
-  const { r, g, b } = hslRgb(h, s, l);
-  return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
-}
-
-const ACCENTS = {
-  'Menthe': 140, 'Émeraude': 155, 'Cyan': 190, 'Saphir': 220, 'Violet': 270,
-  'Rubis': 350, 'Rouge': 0, 'Ambre': 30, 'Or': 45,
-};
-const GRAYS = {
-  'Nuit profonde': { bg: '#070606', c1: '#14120f', c2: '#0d0c0a', line: '#26211a', txt: '#e9e2d4', sub: '#8a8070', icon: '#57503f', soft: '#1c1812', chip: '#3a3122' },
-  'Graphite': { bg: '#0c0d0f', c1: '#181a1d', c2: '#101214', line: '#2a2d32', txt: '#e8eaed', sub: '#9aa0a6', icon: '#5f646b', soft: '#1d2023', chip: '#34383e' },
-  'Pierre claire': { bg: '#121314', c1: '#1f2123', c2: '#171819', line: '#33363a', txt: '#f0ede8', sub: '#a8a29a', icon: '#6b665e', soft: '#242628', chip: '#3c3f43' },
-  'Porcelaine': { bg: '#f6f4ef', c1: '#ffffff', c2: '#efebe2', line: '#ddd6c8', txt: '#1c1a16', sub: '#6b645a', icon: '#a89f8f', soft: '#f0ece3', chip: '#e0d9cb' },
-};
-function buildAccent(hue) {
-  return {
-    base: hsl(hue, 62, 42),
-    mid: hsl(hue, 68, 52),
-    light: hsl(hue, 80, 74),
-    onAccent: '#0d0b08',
-    glow: hsla(hue, 68, 52, 0.28),
-  };
-}
+// Palette + outils WCAG deplaces dans lib/palette.js (testes en CI)
+const { hslRgb, hsl, hsla, ACCENTS, GRAYS, buildAccent, wcagRatio } = require('./lib/palette');
 
 const EQ_BANDS = ['60', '150', '400', '1k', '2.4k', '15k'];
 const RAW_PRESETS = {
@@ -342,7 +306,7 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
               <Text style={{ fontSize: 13, fontWeight: '500', color: ui.g.txt }} numberOfLines={1}>{o.name || 'Sortie audio'}</Text>
               <Text style={{ fontSize: 11, color: ui.g.sub }}>{deviceKind(o)}</Text>
             </View>
-            <View style={[st.dot, { backgroundColor: (o.bluetooth || o.wired) ? ui.a.light : ui.g.chip }]} />
+            <View style={[st.dot, { backgroundColor: (o.bluetooth || o.wired) ? ui.a.text : ui.g.chip }]} />
           </View>
         ))}
         <TouchableOpacity onPress={refresh} style={[st.pillBtn, { borderColor: ui.g.chip, alignSelf: 'flex-start', marginTop: 10 }]}>
@@ -363,7 +327,7 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
               <Text style={{ fontSize: 13, fontWeight: '500', color: ui.g.txt }}>{sec.icon} {sec.title}</Text>
               <Text style={{ fontSize: 11, color: ui.g.sub }}>{sec.desc}</Text>
             </View>
-            <Text style={{ color: ui.a.light, fontSize: 18 }}>›</Text>
+            <Text style={{ color: ui.a.text, fontSize: 18 }}>›</Text>
           </TouchableOpacity>
         ))}
       </Card>
@@ -422,7 +386,7 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr })
           <View key={band} style={{ marginBottom: 10 }}>
             <View style={st.rowBetween}>
               <Text style={{ fontSize: 11, color: ui.g.sub }}>{band} Hz</Text>
-              <Text style={{ fontSize: 11, color: ui.a.light }}>
+              <Text style={{ fontSize: 11, color: ui.a.text }}>
                 {S.eq[i] > 0 ? '+' : ''}{S.eq[i]} dB
               </Text>
             </View>
@@ -435,7 +399,7 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr })
       <Card ui={ui} style={{ marginBottom: 12 }}>
         <View style={st.rowBetween}>
           <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>🔊 Volume</Text>
-          <Text style={{ fontSize: 14, color: S.volume > S.maxVolume ? '#e06666' : ui.a.light }}>{effVolume} %</Text>
+          <Text style={{ fontSize: 14, color: S.volume > S.maxVolume ? '#e06666' : ui.a.text }}>{effVolume} %</Text>
         </View>
         <Bar ui={ui} min={0} max={100} value={S.volume}
           onChange={(v) => {
@@ -487,18 +451,34 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
     try {
       setBusy(true);
       const res = await DocumentPicker.getDocumentAsync({ type: ['audio/*'], multiple: true, copyToCacheDirectory: true });
-      if (res.canceled) return;
-      const added = res.assets.map((a, i) => ({
-        id: 'f' + Date.now() + '_' + i,
-        title: (a.name || 'Fichier').replace(/\.[^.]+$/, ''),
-        artist: 'Importé',
-        mood: newMood,
-        fav: false,
-        src: 'file',
-        url: a.uri,
-      }));
+      if (res.canceled) { setBusy(false); return; }
+      const added = [];
+      for (let i = 0; i < res.assets.length; i++) {
+        const a = res.assets[i];
+        let title = (a.name || 'Fichier').replace(/\.[^.]+$/, '');
+        let artist = 'Importé';
+        let tagged = false;
+        if (FileSystem && readAudioTags && /\.mp3$/i.test(a.name || '')) {
+          try {
+            const info = await FileSystem.getInfoAsync(a.uri);
+            if (info.exists && info.size > 128) {
+              const head = await FileSystem.readAsStringAsync(a.uri, { encoding: FileSystem.EncodingType.Base64, position: 0, length: Math.min(65536, info.size) });
+              const tail = await FileSystem.readAsStringAsync(a.uri, { encoding: FileSystem.EncodingType.Base64, position: info.size - 128, length: 128 });
+              const tags = readAudioTags(head, tail);
+              if (tags.title) { title = tags.title; tagged = true; }
+              if (tags.artist) artist = tags.artist;
+            }
+          } catch (e) {}
+        }
+        added.push({ id: 'f' + Date.now() + '_' + i, title, artist, mood: newMood, fav: false, src: 'file', url: a.uri });
+      }
       set({ tracks: [...S.tracks, ...added] });
-      Alert.alert('Import réussi', added.length + ' fichier(s) ajouté(s) au mood ' + newMood + '.');
+      const nTags = added.filter((x) => x.artist !== 'Importé').length;
+      Alert.alert(
+        'Import réussi',
+        added.length + ' fichier(s) ajouté(s) au mood ' + newMood + '.'
+        + (nTags ? ' Titre/artiste lus depuis ' + nTags + ' fichier(s) (tags ID3).' : ' Astuce : les MP3 avec tags ID3 affichent leur vrai titre automatiquement.')
+      );
     } catch (e) {
       Alert.alert('Import impossible', String(e.message || e));
     }
@@ -515,7 +495,7 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
               <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>Son & égaliseur</Text>
               <Text style={{ fontSize: 11, color: ui.g.sub }}>Volume, presets (Flat, Concert, Gaming, Voix…) et réglage fin</Text>
             </View>
-            <Text style={{ color: ui.a.light, fontSize: 18 }}>›</Text>
+            <Text style={{ color: ui.a.text, fontSize: 18 }}>›</Text>
           </View>
         </Card>
       </TouchableOpacity>
@@ -523,9 +503,9 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
       {S.tracks.filter((t) => t.url).length === 0 && (
         <Card ui={ui} style={{ marginBottom: 12 }}>
           <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 6 }}>Ta bibliothèque est vide — c'est normal 🙂</Text>
-          <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18 }}>1. Appuie sur « Importer de la musique locale » ci-dessous.</Text>
-          <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18 }}>2. Choisis tes MP3 ou FLAC sur le téléphone.</Text>
-          <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18 }}>3. Ils arrivent ici, classés par humeur, prêts à être lus.</Text>
+          <Text style={{ fontSize: 13, color: ui.g.sub, lineHeight: 19 }}>1. Appuie sur « Importer de la musique locale » ci-dessous.</Text>
+          <Text style={{ fontSize: 13, color: ui.g.sub, lineHeight: 19 }}>2. Choisis tes MP3 ou FLAC sur le téléphone.</Text>
+          <Text style={{ fontSize: 13, color: ui.g.sub, lineHeight: 19 }}>3. Ils arrivent ici, classés par humeur, prêts à être lus.</Text>
         </Card>
       )}
 
@@ -577,9 +557,12 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
       )}
 
       <Card ui={ui} style={{ marginBottom: 12 }}>
-        <TouchableOpacity style={st.rowBetween} onPress={() => setImportOpen(!importOpen)}>
-          <Text style={{ fontSize: 13, color: ui.a.mid }}>＋ Importer de la musique locale (MP3, FLAC)</Text>
-          <Text style={{ color: ui.g.sub }}>{importOpen ? '▲' : '▼'}</Text>
+        <TouchableOpacity
+          onPress={() => setImportOpen(!importOpen)}
+          accessibilityLabel="Importer de la musique locale"
+          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: ui.a.mid, borderRadius: 14, paddingVertical: 14, paddingHorizontal: 16 }}>
+          <Text style={{ fontSize: 14, fontWeight: '700', color: ui.a.onAccent }}>＋ Importer de la musique locale</Text>
+          <Text style={{ fontSize: 12, color: ui.a.onAccent }}>MP3 · FLAC {importOpen ? '▲' : '▼'}</Text>
         </TouchableOpacity>
         {importOpen && (
           <View style={{ marginTop: 10 }}>
@@ -604,7 +587,7 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
               <TouchableOpacity onPress={() => (isPlaying ? togglePlay() : play(t))}
                 style={[st.playBtn, { backgroundColor: isPlaying ? ui.a.mid : ui.g.soft, borderColor: ui.g.chip, overflow: 'hidden' }]}>
                 {isPlaying && LGView ? (
-                  <LGView pointerEvents="none" style={StyleSheet.absoluteFill} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} colors={[ui.a.light, ui.a.mid]} />
+                  <LGView pointerEvents="none" style={StyleSheet.absoluteFill} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} colors={[ui.a.text, ui.a.mid]} />
                 ) : null}
                 <Text style={{ fontSize: 14, color: isPlaying ? ui.a.onAccent : ui.g.sub }}>{isPlaying ? '❚❚' : '▶'}</Text>
               </TouchableOpacity>
@@ -618,7 +601,7 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity onPress={() => set({ tracks: S.tracks.map((x) => (x.id === t.id ? { ...x, fav: !x.fav } : x)) })}>
-                <Text style={{ fontSize: 16, color: t.fav ? ui.a.light : ui.g.chip }}>♥</Text>
+                <Text style={{ fontSize: 16, color: t.fav ? ui.a.text : ui.g.chip }}>♥</Text>
               </TouchableOpacity>
               <TouchableOpacity style={{ marginLeft: 12 }} onPress={() => Alert.alert('Supprimer', 'Supprimer « ' + t.title + " » de la bibliothèque ?", [{ text: 'Annuler', style: 'cancel' }, { text: 'Supprimer', style: 'destructive', onPress: () => set({ tracks: S.tracks.filter((x) => x.id !== t.id) }) }])}>
                 <Text style={{ fontSize: 14, color: ui.g.chip }}>🗑</Text>
@@ -676,7 +659,7 @@ function PlayerScreen({ ui, player, onClose, togglePlay, nextTrack, prevTrack, s
         <View style={{ alignItems: 'center' }}>
           {(() => {
             const cvr = t.coverUri || t.coverUrl || coverUrl;
-            if (cvr) return <Image source={{ uri: cvr }} style={{ width: 220, height: 220, borderRadius: 28, backgroundColor: ui.a.mid }} />;
+            if (cvr) return <Image source={{ uri: cvr }} style={{ width: 220, height: 220, borderRadius: 28, backgroundColor: ui.a.mid }} resizeMethod="resize" />;
             return (
               <View style={{ width: 220, height: 220, borderRadius: 28, backgroundColor: ui.a.mid, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 20, elevation: 8 }}>
                 <Text style={{ fontSize: 84, fontWeight: '700', color: ui.a.onAccent }}>{((t.title || '♪').trim().charAt(0) || '♪').toUpperCase()}</Text>
@@ -697,7 +680,7 @@ function PlayerScreen({ ui, player, onClose, togglePlay, nextTrack, prevTrack, s
             <ScrollView style={{ maxHeight: 180, marginBottom: 10, borderRadius: 12, backgroundColor: ui.g.c2 }} contentContainerStyle={{ paddingVertical: 4 }}>
               {queue.map((q) => (
                 <TouchableOpacity key={String(q.id)} onPress={() => { if (onJump) onJump(q); }} style={{ paddingVertical: 9, paddingHorizontal: 14 }}>
-                  <Text numberOfLines={1} style={{ fontSize: 13, color: player.track && String(player.track.id) === String(q.id) ? ui.a.light : ui.g.txt }}>
+                  <Text numberOfLines={1} style={{ fontSize: 13, color: player.track && String(player.track.id) === String(q.id) ? ui.a.text : ui.g.txt }}>
                     {player.track && String(player.track.id) === String(q.id) ? '▸ ' : ''}{q.title}
                   </Text>
                 </TouchableOpacity>
@@ -842,7 +825,7 @@ function TouchesScreen({ ui, S, set, requirePin }) {
             <View style={{ marginBottom: 10 }}>
               <View style={st.rowBetween}>
                 <Text style={{ fontSize: 11, color: ui.g.sub }}>Durée</Text>
-                <Text style={{ fontSize: 11, color: ui.a.light }}>{draft.holdMs / 1000} s</Text>
+                <Text style={{ fontSize: 11, color: ui.a.text }}>{draft.holdMs / 1000} s</Text>
               </View>
               <Bar ui={ui} min={500} max={2000} step={100} value={draft.holdMs} onChange={(v) => patch({ holdMs: v })} />
             </View>
@@ -850,7 +833,7 @@ function TouchesScreen({ ui, S, set, requirePin }) {
           <View style={{ marginBottom: 14 }}>
             <View style={st.rowBetween}>
               <Text style={{ fontSize: 11, color: ui.g.sub }}>Répétitions</Text>
-              <Text style={{ fontSize: 11, color: ui.a.light }}>×{draft.repeat}</Text>
+              <Text style={{ fontSize: 11, color: ui.a.text }}>×{draft.repeat}</Text>
             </View>
             <Bar ui={ui} min={1} max={5} step={1} value={draft.repeat} onChange={(v) => patch({ repeat: v })} />
           </View>
@@ -859,7 +842,7 @@ function TouchesScreen({ ui, S, set, requirePin }) {
           {draft.steps.map((s, i) => (
             <View key={i} style={[st.stepRow, { backgroundColor: ui.g.soft, borderColor: ui.g.chip, borderStyle: s.type === 'delay' ? 'dashed' : 'solid' }]}>
               <View style={[st.stepIdx, { backgroundColor: ui.a.glow }]}>
-                <Text style={{ fontSize: 10, color: ui.a.light }}>{i + 1}</Text>
+                <Text style={{ fontSize: 10, color: ui.a.text }}>{i + 1}</Text>
               </View>
               {s.type === 'action' ? (
                 <TouchableOpacity style={{ flex: 1 }} onPress={() => { setEditIdx(i); setAddOpen(true); }}>
@@ -995,7 +978,7 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
         </View>
         <View style={st.rowBetween}>
           <Text style={{ fontSize: 11, color: ui.g.sub }}>Couleur libre</Text>
-          <Text style={{ fontSize: 11, color: ui.a.light }}>{S.accentName === 'Custom' ? 'Custom' : 'Teinte ' + S.customHue + '°'}</Text>
+          <Text style={{ fontSize: 11, color: ui.a.text }}>{S.accentName === 'Custom' ? 'Custom' : 'Teinte ' + S.customHue + '°'}</Text>
         </View>
         <Bar ui={ui} min={0} max={360} step={1} value={S.customHue}
           onChange={(v) => set({ customHue: v, accentName: 'Custom' })} />
@@ -1026,7 +1009,7 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
               </TouchableOpacity>
               {S.bgUri ? (
                 <TouchableOpacity onPress={() => set({ bgOn: !S.bgOn })} style={[st.pillBtn, { borderColor: S.bgOn ? ui.a.mid : ui.g.chip }]}>
-                  <Text style={{ fontSize: 12, color: S.bgOn ? ui.a.light : ui.g.sub }}>{S.bgOn ? 'Affichée ✓' : 'Masquée'}</Text>
+                  <Text style={{ fontSize: 12, color: S.bgOn ? ui.a.text : ui.g.sub }}>{S.bgOn ? 'Affichée ✓' : 'Masquée'}</Text>
                 </TouchableOpacity>
               ) : null}
             </View>
@@ -1040,7 +1023,7 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
         </Text>
         <View style={st.rowBetween}>
           <Text style={{ fontSize: 13, color: ui.g.txt }}>Écoute aujourd'hui</Text>
-          <Text style={{ fontSize: 13, color: ui.a.light }}>{usedMin} / {L.dailyLimit} min</Text>
+          <Text style={{ fontSize: 13, color: ui.a.text }}>{usedMin} / {L.dailyLimit} min</Text>
         </View>
         <View style={[st.progressTrack, { backgroundColor: ui.g.chip }]}>
           <View style={[st.progressFill, { width: pct + '%', backgroundColor: pct > 80 ? '#c55' : ui.a.mid }]} />
@@ -1051,14 +1034,14 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
         <View style={{ marginTop: 12 }}>
           <View style={st.rowBetween}>
             <Text style={{ fontSize: 11, color: ui.g.sub }}>Quota quotidien</Text>
-            <Text style={{ fontSize: 11, color: ui.a.light }}>{L.dailyLimit} min</Text>
+            <Text style={{ fontSize: 11, color: ui.a.text }}>{L.dailyLimit} min</Text>
           </View>
           <Bar ui={ui} min={30} max={480} step={15} value={L.dailyLimit} onChange={(v) => setL({ dailyLimit: v })} />
         </View>
         <View style={{ marginTop: 12 }}>
           <View style={st.rowBetween}>
             <Text style={{ fontSize: 11, color: ui.g.sub }}>Volume maximal</Text>
-            <Text style={{ fontSize: 11, color: L.maxVolume > 85 ? '#e06666' : ui.a.light }}>{L.maxVolume} %</Text>
+            <Text style={{ fontSize: 11, color: L.maxVolume > 85 ? '#e06666' : ui.a.text }}>{L.maxVolume} %</Text>
           </View>
           <Bar ui={ui} min={40} max={100} value={L.maxVolume} color={L.maxVolume > 85 ? '#c55' : null}
             onChange={(v) => {
@@ -1206,7 +1189,7 @@ function AccueilScreen({ ui, S, connected, deviceName, openTab, play }) {
               <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>Volume & égaliseur</Text>
               <Text style={{ fontSize: 11, color: ui.g.sub }}>Volume {Math.min(S.volume, S.maxVolume)} % · preset {S.preset}</Text>
             </View>
-            <Text style={{ color: ui.a.light, fontSize: 18 }}>›</Text>
+            <Text style={{ color: ui.a.text, fontSize: 18 }}>›</Text>
           </View>
         </Card>
       </TouchableOpacity>
@@ -1306,7 +1289,10 @@ export default function App() {
   const ui = useMemo(() => {
     const hue = S.accentName === 'Custom' ? S.customHue : (ACCENTS[S.accentName] != null ? ACCENTS[S.accentName] : 45);
     const grayName = S.themeAuto && scheme === 'light' ? 'Porcelaine' : S.grayName;
-    return { a: buildAccent(hue), g: GRAYS[grayName] || GRAYS['Nuit profonde'], accentName: S.accentName, dark: grayName !== 'Porcelaine', hue };
+    const dark = grayName !== 'Porcelaine';
+    const acc = buildAccent(hue);
+    acc.text = dark ? acc.light : acc.deep;
+    return { a: acc, g: GRAYS[grayName] || GRAYS['Nuit profonde'], accentName: S.accentName, dark, hue };
   }, [S.accentName, S.customHue, S.grayName, S.themeAuto, scheme]);
 
   const requirePin = useCallback((cb, isSetting) => {
@@ -1595,17 +1581,8 @@ export default function App() {
     if (!t || !t.title) return null;
     try {
       // Nettoie les titres importes qui sont des noms de fichiers
-      const clean = (s) => String(s || '')
-        .replace(/\.[a-z0-9]{2,4}$/i, '')
-        .replace(/\d{4}[-_.]\d{1,2}[-_.]\d{1,2}/g, ' ')
-        .replace(/_+/g, ' ')
-        .replace(/^\s*(track|piste|audio)[\s\-_.]*(\d{1,3})\b/i, '')
-        .replace(/^\s*\d{1,3}[\s\-_.]+/, '')
-        .replace(/\b(?:19|20)\d{2,6}\b/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-      const title = clean(t.title) || String(t.title).replace(/\.[a-z0-9]{2,4}$/i, '').trim();
-      const artist = clean(t.artist);
+      const title = cleanTrackTitle(t.title) || String(t.title || '').replace(/\.[a-z0-9]{2,4}$/i, '').trim();
+      const artist = cleanTrackTitle(t.artist);
       if (!title) return null;
       const q = encodeURIComponent(((artist ? artist + ' ' : '') + title).slice(0, 80));
       const r = await fetch('https://itunes.apple.com/search?term=' + q + '&entity=song&limit=5');
@@ -1720,8 +1697,8 @@ export default function App() {
         <View style={st.header}>
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Text style={[st.logo, { color: ui.a.light }]}>DÉCLIC</Text>
-              <View style={[st.dot, { backgroundColor: connected ? ui.a.light : ui.g.chip, marginLeft: 8 }]} />
+              <Text style={[st.logo, { color: ui.a.text }]}>DÉCLIC</Text>
+              <View style={[st.dot, { backgroundColor: connected ? ui.a.text : ui.g.chip, marginLeft: 8 }]} />
             </View>
             <Text style={{ fontSize: 11, color: ui.g.sub }}>
               {connected ? (deviceName || 'Casque') + ' · Connecté' : 'Casque non connecté'}
@@ -1754,7 +1731,7 @@ export default function App() {
               </View>
             </TouchableOpacity>
             <TouchableOpacity onPress={togglePlay} accessibilityLabel={player.playing ? 'Pause' : 'Lecture'}>
-              <Text style={{ fontSize: 16, color: ui.a.light, paddingHorizontal: 6 }}>{player.playing ? '❚❚' : '▶'}</Text>
+              <Text style={{ fontSize: 16, color: ui.a.text, paddingHorizontal: 6 }}>{player.playing ? '❚❚' : '▶'}</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={nextTrack} accessibilityLabel="Morceau suivant">
               <Text style={{ fontSize: 14, color: ui.g.sub, paddingHorizontal: 6 }}>⏭</Text>
@@ -1765,8 +1742,8 @@ export default function App() {
         <View style={[st.tabBar, { backgroundColor: ui.g.c2, borderColor: ui.g.line }]}>
           {tabs.map((tb) => (
             <TouchableOpacity key={tb.id} style={st.tabBtn} onPress={() => setTab(tb.id)} accessibilityLabel={'Onglet ' + tb.label}>
-              <Text style={{ fontSize: 17, color: tab === tb.id ? ui.a.light : ui.g.icon }}>{tb.icon}</Text>
-              <Text style={{ fontSize: 10, color: tab === tb.id ? ui.a.light : ui.g.icon }}>{tb.label}</Text>
+              <Text style={{ fontSize: 17, color: tab === tb.id ? ui.a.text : ui.g.icon }}>{tb.icon}</Text>
+              <Text style={{ fontSize: 10, color: tab === tb.id ? ui.a.text : ui.g.icon }}>{tb.label}</Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -1778,7 +1755,7 @@ export default function App() {
         <Modal visible={drawerOpen} transparent animationType="fade" onRequestClose={() => setDrawerOpen(false)}>
           <TouchableOpacity activeOpacity={1} onPress={() => setDrawerOpen(false)} style={st.modalBg}>
             <View style={[st.drawer, { backgroundColor: ui.g.c1, borderColor: ui.g.line }]}>
-              <Text style={{ fontSize: 16, fontWeight: '700', color: ui.a.light, marginBottom: 14 }}>DÉCLIC</Text>
+              <Text style={{ fontSize: 16, fontWeight: '700', color: ui.a.text, marginBottom: 14 }}>DÉCLIC</Text>
               {[
                 { id: 'accueil', icon: '🏠', label: 'Accueil' },
                 { id: 'musique', icon: '🎵', label: 'Musique' },
@@ -1789,7 +1766,7 @@ export default function App() {
               ].map((it) => (
                 <TouchableOpacity key={it.id} onPress={() => { setDrawerOpen(false); setTab(it.id); }}
                   style={[st.rowBetween, { paddingVertical: 10 }]}>
-                  <Text style={{ fontSize: 14, color: tab === it.id ? ui.a.light : ui.g.txt }}>{it.icon}  {it.label}</Text>
+                  <Text style={{ fontSize: 14, color: tab === it.id ? ui.a.text : ui.g.txt }}>{it.icon}  {it.label}</Text>
                   <Text style={{ color: ui.g.sub, fontSize: 16 }}>›</Text>
                 </TouchableOpacity>
               ))}
@@ -1841,8 +1818,8 @@ const st = StyleSheet.create({
   accentBtn: { borderRadius: 12, paddingVertical: 12, paddingHorizontal: 16, alignItems: 'center' },
   iconBox: { width: 42, height: 42, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   pillBtn: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 6 },
-  plusBtn: { width: 36, height: 36, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  playBtn: { width: 42, height: 42, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  plusBtn: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  playBtn: { width: 48, height: 48, borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   listRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1 },
   dashedBtn: { borderWidth: 1, borderStyle: 'dashed', borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
   barTrack: { height: 22, borderRadius: 11, marginTop: 6, justifyContent: 'center' },
@@ -1854,7 +1831,7 @@ const st = StyleSheet.create({
   grid2: { flexDirection: 'row', flexWrap: 'wrap' },
   gridBtn: { width: '48%', borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 7, marginRight: '4%', marginBottom: 6 },
   grid7: { flexDirection: 'row', flexWrap: 'wrap' },
-  swatch: { width: 36, height: 36, borderRadius: 18, marginRight: 8, marginBottom: 8, alignItems: 'center', justifyContent: 'center' },
+  swatch: { width: 48, height: 48, borderRadius: 24, marginRight: 8, marginBottom: 8, alignItems: 'center', justifyContent: 'center' },
   dayBtn: { flex: 1, paddingVertical: 7, borderRadius: 8, alignItems: 'center', marginRight: 4 },
   progressTrack: { height: 8, borderRadius: 4, overflow: 'hidden', marginVertical: 6 },
   progressFill: { height: 8, borderRadius: 4 },
