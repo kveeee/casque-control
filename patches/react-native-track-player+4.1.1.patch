@@ -31,11 +31,11 @@ index b2409a0..515f152 100644
 +                callback.reject("no_session", "Session audio pas encore prete")
 +                return@launch
 +            }
-+            val b = Bundle()
++            val b = Arguments.createMap()
 +            b.putInt("min", range[0])
 +            b.putInt("max", range[1])
 +            b.putArray("centers", Arguments.fromList(centers.toList()))
-+            callback.resolve(Arguments.fromBundle(b))
++            callback.resolve(b)
 +        } catch (e: Throwable) {
 +            callback.reject("eq_error", e.message)
 +        }
@@ -86,7 +86,7 @@ index 9d6d869..864f116 100644
 +                val max = range[1].toInt()
 +                for (i in 0 until eq.numberOfBands) {
 +                    val milli = (if (i < gainsDb.size) gainsDb[i] * 100 else 0).coerceIn(min, max)
-+                    eq.setBandLevel(i.toShort(), milli.toShort())
++                    eq.setBandLevel(i.toShort(), milli)
 +                }
 +            }
 +            true
