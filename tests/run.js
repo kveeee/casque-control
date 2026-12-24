@@ -106,6 +106,36 @@ T('Cas reels de noms de fichiers', () => {
   assert.strictEqual(cleanTrackTitle(null), '');
 });
 
+console.log('== Diagnostic BLE ==');
+const { baseUuid, labelService, labelChar, shortUuid, buildReport } = require('../lib/blediag');
+T('UUID normalises (base SIG et 128 bits)', () => {
+  assert.strictEqual(baseUuid('0000180f-0000-1000-8000-00805f9b34fb'), '180f');
+  assert.strictEqual(baseUuid('180F'), '180f');
+  assert.strictEqual(baseUuid('e2ddc000-1234-abcd-0000-a1b2c3d4e5f6'), 'e2ddc0001234abcd0000a1b2c3d4e5f6');
+});
+T('Labels services/charact\u00e9ristiques standard', () => {
+  assert.strictEqual(labelService('180f'), 'Batterie');
+  assert.strictEqual(labelService('110e'), 'T\u00e9l\u00e9commande A/V (AVRCP)');
+  assert.strictEqual(labelService('0000180a-0000-1000-8000-00805f9b34fb'), 'Infos appareil');
+  assert.strictEqual(labelService('ff00'), null);
+  assert.strictEqual(labelChar('00002a19-0000-1000-8000-00805f9b34fb'), 'Niveau de batterie');
+  assert.strictEqual(shortUuid('0000180f-0000-1000-8000-00805f9b34fb'), '180f');
+});
+T('Rapport BLE : compte les services constructeur', () => {
+  const rep = buildReport('OpenLoop', [
+    { uuid: '00001800-0000-1000-8000-00805f9b34fb', chars: [{ uuid: '00002a00-0000-1000-8000-00805f9b34fb', props: ['read'] }] },
+    { uuid: '0000ff01-0000-1000-8000-00805f9b34fb', chars: [{ uuid: '0000ff02-0000-1000-8000-00805f9b34fb', props: ['write', 'notify'] }] },
+  ], { '00002a19-0000-1000-8000-00805f9b34fb': '80 %' });
+  assert.ok(rep.includes('CONSTRUCTEUR'), 'service constructeur marque');
+  assert.ok(rep.includes('1 service(s) constructeur'), 'compteur constructeur');
+  assert.ok(rep.includes('OpenLoop'), 'nom du casque');
+});
+T('Rapport vide (pas de service)', () => {
+  const rep = buildReport(null, []);
+  assert.ok(rep.includes('Rapport BLE'));
+  assert.ok(rep.includes('0 service(s) constructeur'));
+});
+
 console.log('== Contraste WCAG (les 2 themes, tous les accents) ==');
 const BODY_MIN = 4.5;   // texte courant / labels (WCAG AA)
 const LARGE_MIN = 3.0;  // texte gras sur fond d'accent (texte large AA)

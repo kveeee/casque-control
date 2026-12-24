@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import {
   SafeAreaView, View, Text, ScrollView, TouchableOpacity, Switch,
   Modal, Alert, StyleSheet, StatusBar, Platform, PanResponder, TextInput, useColorScheme,
-  Image, ImageBackground, BackHandler, NativeModules,
+  Image, ImageBackground, BackHandler, NativeModules, Share, PermissionsAndroid,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -23,6 +23,10 @@ let LinearGradient = null;
 try { LinearGradient = require('expo-linear-gradient'); } catch (e) {}
 const LGView = LinearGradient ? LinearGradient.LinearGradient : null;
 const { readAudioTags, cleanTrackTitle } = require('./lib/metadata');
+let BleManagerClass = null;
+try { BleManagerClass = require('react-native-ble-plx').BleManager; } catch (e) {}
+const { baseUuid, labelService, labelChar, shortUuid, buildReport } = require('./lib/blediag');
+const { b64ToBytes } = require('./lib/metadata');
 if (TrackPlayer && TrackPlayer.registerPlaybackService) {
   TrackPlayer.registerPlaybackService(() => async (data) => {
     const ev = data && data.type;
@@ -288,7 +292,7 @@ function PageHead({ ui, icon, title, sub }) {
   );
 }
 
-function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, openTab }) {
+function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, openTab, bleDiag, runBleDiag }) {
   const list = (outputs || []).length ? outputs : (connected ? [{ name: deviceName || 'Casque', type: 'A2DP', bluetooth: true }] : []);
   return (
     <View>
@@ -312,6 +316,54 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
         <TouchableOpacity onPress={refresh} style={[st.pillBtn, { borderColor: ui.g.chip, alignSelf: 'flex-start', marginTop: 10 }]}>
           <Text style={{ fontSize: 12, color: ui.g.txt }}>{busy ? 'Vérification…' : '↻ Revérifier'}</Text>
         </TouchableOpacity>
+      </Card>
+
+      <Card ui={ui} style={{ marginBottom: 12 }}>
+      </Card>
+
+      <Card ui={ui} style={{ marginBottom: 12 }}>
+        <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 4 }}>{'\ud83d\udd2c'} Diagnostic BLE (phase 0.7)</Text>
+        <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18, marginBottom: 10 }}>
+          Lit la liste des services internes du casque (protocole). Aucune donn\u00e9e n'est envoy\u00e9e sur Internet \u2014 le rapport reste sur le t\u00e9l\u00e9phone.
+        </Text>
+        <TouchableOpacity
+          onPress={runBleDiag}
+          disabled={bleDiag.busy}
+          accessibilityLabel="Analyser les services BLE du casque"
+          style={{ backgroundColor: bleDiag.busy ? ui.g.chip : ui.a.mid, borderRadius: 14, paddingVertical: 14, alignItems: 'center', marginBottom: 10 }}>
+          <Text style={{ fontSize: 14, fontWeight: '700', color: bleDiag.busy ? ui.g.sub : ui.a.onAccent }}>
+            {bleDiag.busy ? 'Analyse en cours\u2026' : '\ud83d\udd0d Analyser les services du casque'}
+          </Text>
+        </TouchableOpacity>
+        {bleDiag.log ? <Text style={{ fontSize: 12, color: ui.g.sub, marginBottom: 6 }}>{bleDiag.log}</Text> : null}
+        {bleDiag.battery != null ? (
+          <Text style={{ fontSize: 13, color: ui.a.text, marginBottom: 6 }}>{'\ud83d\udd0b'} Batterie (standard BLE) : {bleDiag.battery}</Text>
+        ) : null}
+        {bleDiag.services ? (
+          <View>
+            {bleDiag.services.map((sv, i) => {
+              const lab = labelService(sv.uuid);
+              return (
+                <View key={i} style={{ paddingVertical: 5, borderTopWidth: i ? 1 : 0, borderTopColor: ui.g.line }}>
+                  <Text style={{ fontSize: 12, color: lab ? ui.g.txt : ui.a.text, fontWeight: lab ? '400' : '600' }}>
+                    {shortUuid(sv.uuid)} {lab ? '\u2014 ' + lab : '\u2014 CONSTRUCTEUR (\u00e0 \u00e9tudier)'}
+                  </Text>
+                  <Text style={{ fontSize: 11, color: ui.g.sub }}>
+                    {sv.chars.length} caract\u00e9ristique(s){sv.chars.length ? ' : ' + sv.chars.map((c) => shortUuid(c.uuid)).join(', ') : ''}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+        {bleDiag.report ? (
+          <TouchableOpacity
+            onPress={() => { Share.share({ message: bleDiag.report }); }}
+            accessibilityLabel="Partager le rapport BLE"
+            style={{ marginTop: 8, borderWidth: 1, borderColor: ui.g.chip, borderRadius: 12, paddingVertical: 10, alignItems: 'center' }}>
+            <Text style={{ fontSize: 13, color: ui.a.text }}>Partager le rapport (pour l'\u00e9tude du protocole)</Text>
+          </TouchableOpacity>
+        ) : null}
       </Card>
 
       <Card ui={ui} style={{ marginBottom: 12 }}>
@@ -1219,6 +1271,71 @@ export default function App() {
   const [outputs, setOutputs] = useState([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [eqStatus, setEqStatus] = useState('test');
+  const [bleDiag, setBleDiag] = useState({ busy: false, log: '', services: null, battery: null, report: null });
+  const bleManagerRef = useRef(null);
+  const runBleDiag = useCallback(async () => {
+    if (!BleManagerClass) { setBleDiag({ busy: false, log: 'Module BLE absent de ce build.', services: null, battery: null, report: null }); return; }
+    if (PermissionsAndroid) {
+      try {
+        const perms = [PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT, PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN];
+        const results = [];
+        for (const pp of perms) {
+          const r = await PermissionsAndroid.request(pp, { title: 'Bluetooth', message: 'D\u00e9clic analyse ton casque pour d\u00e9couvrir ses fonctions.', buttonPositive: 'OK' });
+          results.push(r);
+        }
+        if (results.some((r) => r !== 'granted')) {
+          setBleDiag({ busy: false, log: 'Permissions Bluetooth refus\u00e9es \u2014 autorise-les dans les r\u00e9glages Android.', services: null, battery: null, report: null });
+          return;
+        }
+      } catch (e) {}
+    }
+    setBleDiag({ busy: true, log: 'Bluetooth\u2026', services: null, battery: null, report: null });
+    if (!bleManagerRef.current) bleManagerRef.current = new BleManagerClass();
+    const mgr = bleManagerRef.current;
+    try {
+      const stt = await mgr.state();
+      if (stt !== 'poweredOn') { setBleDiag({ busy: false, log: 'Bluetooth est ' + stt + ' \u2014 active-le.', services: null, battery: null, report: null }); return; }
+      setBleDiag((s) => ({ ...s, log: 'Recherche du casque en BLE (12 s max)\u2026' }));
+      const target = (deviceName || 'oraimo').toLowerCase();
+      const found = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { try { mgr.stopDeviceScan(); } catch (e) {} reject(new Error('Casque introuvable en BLE. Assure-toi qu\u2019il est connect\u00e9 (\u00e9cran du casque allum\u00e9) puis r\u00e9essaie.')); }, 12000);
+        mgr.startDeviceScan(null, null, (err, d) => {
+          if (err) { clearTimeout(timer); try { mgr.stopDeviceScan(); } catch (e) {} reject(err); return; }
+          const n = ((d && (d.name || d.localName)) || '').toLowerCase();
+          if (n && (n.includes('oraimo') || (deviceName && n.includes(target)))) {
+            clearTimeout(timer); try { mgr.stopDeviceScan(); } catch (e) {} resolve(d);
+          }
+        });
+      });
+      setBleDiag((s) => ({ ...s, log: 'Connexion \u00e0 ' + (found.name || 'casque') + '\u2026' }));
+      const dev = await found.connect();
+      await dev.discoverAllServicesAndCharacteristics();
+      setBleDiag((s) => ({ ...s, log: 'Lecture des services\u2026' }));
+      const svcs = await dev.services();
+      const out = [];
+      const values = {};
+      let battery = null;
+      for (const sv of svcs) {
+        let chars = [];
+        try { chars = await dev.characteristicsForService(sv.uuid); } catch (e) {}
+        const cList = chars.map((c) => ({ uuid: c.uuid, props: c.properties ? Object.keys(c.properties).filter((k) => c.properties[k]) : [] }));
+        const bc = chars.find((c) => baseUuid(c.uuid) === '2a19');
+        if (bc && battery == null) {
+          try {
+            const v = await bc.read();
+            if (v && v.value) { const raw = b64ToBytes(v.value); if (raw.length) { battery = raw[0] + ' %'; values[bc.uuid] = battery; } }
+          } catch (e) {}
+        }
+        out.push({ uuid: sv.uuid, chars: cList });
+      }
+      const reportTxt = buildReport(found.name || deviceName, out, values);
+      setBleDiag({ busy: false, log: 'Termin\u00e9 : ' + out.length + ' service(s) lus.', services: out, battery, report: reportTxt });
+      try { await dev.cancelConnection(); } catch (e) {}
+    } catch (e) {
+      setBleDiag({ busy: false, log: '\u00c9chec : ' + String((e && e.message) || e), services: null, battery: null, report: null });
+    }
+  }, [deviceName]);
+
   const [eqErr, setEqErr] = useState('');
   const [coverUrl, setCoverUrl] = useState(null);
   const [coverBusy, setCoverBusy] = useState(false);
