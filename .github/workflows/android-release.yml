@@ -33,6 +33,8 @@ jobs:
         run: |
           node -e "const f='app.json';const j=require('./'+f);j.expo.android.versionCode=process.env.GITHUB_RUN_NUMBER;require('fs').writeFileSync(f,JSON.stringify(j,null,2)+'\n');console.log('versionCode='+process.env.GITHUB_RUN_NUMBER)"
           npx expo prebuild -p android --clean --no-install
+          sed -i 's/^reactNativeArchitectures=.*/reactNativeArchitectures=arm64-v8a/' android/gradle.properties
+          grep reactNativeArchitectures android/gradle.properties
 
       - name: Aligner Kotlin sur 1.9.24 (fix expo/expo#37541)
         run: |
