@@ -25,6 +25,7 @@
     },
     "android": {
       "package": "com.yvngkvee.casquecontrol",
+      "versionCode": 702,
       "adaptiveIcon": {
         "foregroundImage": "./adaptive-icon.png",
         "backgroundColor": "#070606"

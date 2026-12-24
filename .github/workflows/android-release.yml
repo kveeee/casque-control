@@ -30,7 +30,9 @@ jobs:
         run: node tests/run.js
 
       - name: Generer le projet Android
-        run: npx expo prebuild -p android --clean --no-install
+        run: |
+          node -e "const f='app.json';const j=require('./'+f);j.expo.android.versionCode=process.env.GITHUB_RUN_NUMBER;require('fs').writeFileSync(f,JSON.stringify(j,null,2)+'\n');console.log('versionCode='+process.env.GITHUB_RUN_NUMBER)"
+          npx expo prebuild -p android --clean --no-install
 
       - name: Aligner Kotlin sur 1.9.24 (fix expo/expo#37541)
         run: |
@@ -46,5 +48,5 @@ jobs:
       - name: Publier l'APK
         uses: actions/upload-artifact@v4
         with:
-          name: declic-0-3-0-apk
+          name: declic-${{ github.run_number }}-apk
           path: android/app/build/outputs/apk/release/app-release.apk
