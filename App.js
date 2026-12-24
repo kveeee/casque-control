@@ -263,7 +263,7 @@ function ToggleRow({ ui, label, desc, value, onChange, disabled }) {
   );
 }
 
-function CasqueScreen({ ui, connected, setConnected, deviceName, battery }) {
+function CasqueScreen({ ui, connected, setConnected, deviceName, battery, setBattery }) {
   const [devices, setDevices] = useState([]);
   const [scanning, setScanning] = useState(false);
   const [codec, setCodec] = useState('AAC');
@@ -1163,6 +1163,7 @@ export default function App() {
   }, [setPlayer]);
 
   const ui = useMemo(() => {
+    const hue = S.accentName === 'Custom' ? S.customHue : (ACCENTS[S.accentName] != null ? ACCENTS[S.accentName] : 45);
     const grayName = S.themeAuto && scheme === 'light' ? 'Porcelaine' : S.grayName;
     return { a: buildAccent(hue), g: GRAYS[grayName] || GRAYS['Nuit profonde'], accentName: S.accentName, dark: grayName !== 'Porcelaine' };
   }, [S.accentName, S.customHue, S.grayName, S.themeAuto, scheme]);
@@ -1372,7 +1373,7 @@ export default function App() {
   if (!ready) return null;
 
   const screens = {
-    casque: <CasqueScreen ui={ui} connected={connected} setConnected={setConnected} deviceName={deviceName} battery={battery} />,
+    casque: <CasqueScreen ui={ui} connected={connected} setConnected={setConnected} deviceName={deviceName} battery={battery} setBattery={setBattery} />,
     audio: <AudioScreen ui={ui} S={S} set={set} eqLocked={S.limits.eqLocked} />,
     musique: <MusiqueScreen ui={ui} S={S} set={set} player={player} setPlayer={setPlayer} play={play} togglePlay={togglePlay} nextTrack={nextTrack} prevTrack={prevTrack} seekBy={seekBy} seekTo={seekTo} openPlayer={openPlayer} />,
     touches: <TouchesScreen ui={ui} S={S} set={set} requirePin={requirePin} />,
