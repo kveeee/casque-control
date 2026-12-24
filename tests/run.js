@@ -163,4 +163,40 @@ for (const hue of [0, 30, 45, 140, 155, 190, 220, 270, 350]) {
   });
 }
 
+
+// == Cohesions des props d'ecrans (attrape une prop oubliee AVANT le build) ==
+console.log('== Props des ecrans ==');
+{
+  const app = require('fs').readFileSync(require('path').join(__dirname, '..', 'App.js'), 'utf8');
+  // 1) props destructures par chaque composant d'ecran
+  const defs = {};
+  const reDef = /function (\w+Screen)\(\{([^}]*)\}\)/g;
+  let m;
+  while ((m = reDef.exec(app))) {
+    defs[m[1]] = m[2].split(',').map((s) => s.trim().split(/\s*=\s*/)[0].trim()).filter(Boolean);
+  }
+  const names = Object.keys(defs);
+  T('composants d\'ecrans detectes >= 6', () => { assert.ok(names.length >= 6, 'trouves: ' + names.join(',')); });
+  // 2) chaque usage <XxxScreen ...> doit passer toutes les props destructrees
+  let checked = 0;
+  for (const name of names) {
+    const reUse = new RegExp('<' + name + '\\b([\\s\\S]*?)/>', 'g');
+    let u;
+    while ((u = reUse.exec(app))) {
+      const usage = u[1];
+      const passedProps = new Set([...usage.matchAll(/(\w+)=/g)].map((x) => x[1]));
+      for (const p of defs[name]) {
+        if (p === 'children') continue;
+        checked++;
+        assert.ok(passedProps.has(p),
+          name + ' : prop manquante "' + p + '" (crash "Cannot read property" au demarrage)');
+      }
+    }
+    if (reUse.lastIndex === 0) {
+      // jamais utilise : rien a verifier
+    }
+  }
+  T('toutes les props des ecrans branchees (' + checked + ' verifications)', () => { assert.ok(checked > 10, 'trop peu de verifications: ' + checked); });
+}
+
 console.log(process.exitCode ? '\nECHEC : tests en echec' : '\nSUCCES : ' + passed + ' tests');
