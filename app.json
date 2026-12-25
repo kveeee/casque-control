@@ -2,7 +2,7 @@
   "expo": {
     "name": "Déclic",
     "slug": "casque-control",
-    "version": "0.7.6",
+    "version": "0.7.7",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#070606",
@@ -33,6 +33,7 @@
       "permissions": [
         "BLUETOOTH_SCAN",
         "BLUETOOTH_CONNECT",
+        "ACCESS_FINE_LOCATION",
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "WAKE_LOCK",

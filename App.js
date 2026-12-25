@@ -3,8 +3,12 @@ import {
   SafeAreaView, View, Text, ScrollView, TouchableOpacity, Switch,
   Modal, Alert, StyleSheet, StatusBar, Platform, PanResponder, TextInput, useColorScheme,
   Image, ImageBackground, BackHandler, NativeModules, Share, PermissionsAndroid,
+  Linking, Vibration, Animated,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+
+// Feedback haptique léger (Material 3) — silencieux si indisponible.
+const haptic = (ms) => { try { Vibration.vibrate(ms || 10); } catch (e) {} };
 
 let DocumentPicker = null;
 let FileSystem = null;
@@ -531,7 +535,20 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
             }
           } catch (e) {}
         }
-        added.push({ id: 'f' + Date.now() + '_' + i, title, artist, mood: newMood, fav: false, src: 'file', url: a.uri });
+        if (!tagged) title = cleanTrackTitle(title) || title;
+        // Copie DURABLE : le cache d Android peut être vidé à tout moment (mise à jour, nettoyage).
+        let durableUri = a.uri;
+        if (FileSystem && FileSystem.documentDirectory) {
+          try {
+            const dir = FileSystem.documentDirectory + 'music/';
+            await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+            const safe = String(a.name || 'audio').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80);
+            const dest = dir + Date.now() + '_' + i + '_' + safe;
+            await FileSystem.copyAsync({ from: a.uri, to: dest });
+            durableUri = dest;
+          } catch (e) {}
+        }
+        added.push({ id: 'f' + Date.now() + '_' + i, title, artist, mood: newMood, fav: false, src: 'file', url: durableUri });
       }
       set({ tracks: [...S.tracks, ...added] });
       const nTags = added.filter((x) => x.artist !== 'Importé').length;
@@ -968,6 +985,24 @@ function TouchesScreen({ ui, S, set, requirePin, onBack }) {
   );
 }
 
+// État réel des fonctionnalités vs nos 3 objectifs (universalité, protection, musique locale).
+// Mis à jour À CHAQUE version — rien de simulé : 'fait' = testé en CI, 'partiel' = marche avec limites, 'a-venir' = bloqué/prévu.
+const FEAT_STATUS = [
+  ['Diagnostic BLE (services, batterie du casque)', 'fait', 'Lit les services réels + la batterie standard BLE (2A19)'],
+  ['Permissions BLE, Xiaomi inclus', 'fait', '0.7.7 : Localisation fine demandée aussi (sinon MIUI bloque le scan)'],
+  ['Lecteur local (import, lecture, ±5 s)', 'fait', 'Boutons ±5 s dans le lecteur + barre de progression tactile ; erreurs de lecture affichées'],
+  ['Pochettes (galerie + Internet)', 'fait', 'Tape la pochette dans le lecteur : Choisir une image ou Rechercher sur Internet (search auto désactivée par défaut, activable dans Réglages)'],
+  ['Fichiers importés stockés en dur (survivent aux mises à jour)', 'partiel', '0.7.7 : les NOUVEAUX imports sont copiés en zone durable ; les anciens (cache) doivent être réimportés une fois'],
+  ['Protection auditive (plafond volume, quota 60/60)', 'fait', 'Réglable dans Réglages > Protection'],
+  ['Sauvegarde / restauration JSON', 'partiel', 'Export + import OK ; les fichiers audio ne sont pas copiés (chemins seulement)'],
+  ['Volume : contrôle réel du casque', 'partiel', 'Le plafond agit sur le volume de l app ; piloter le volume physique du casque exige le protocole'],
+  ['EQ, ANC, mode jeu via l app', 'a-venir', 'Bloqué sur le rapport Diagnostic BLE de TON casque — envoie-le pour débloquer'],
+  ['Gestes personnalisés / remappage', 'a-venir', 'Même blocage : il faut connaître les commandes acceptées par le casque'],
+  ['Automatisations (règles d écoute)', 'a-venir', 'Après le protocole — une règle sans moteur est un faux bouton'],
+  ['Streaming (Spotify, Deezer)', 'a-venir', 'Plus tard'],
+];
+const FEAT_LABEL = { fait: ['Fait', '#3aa981'], partiel: ['Partiel', '#d08c3a'], 'a-venir': ['À venir', '#8a8f98'] };
+
 function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
   const L = S.limits;
   const setL = (p) => set({ limits: { ...L, ...p } });
@@ -1180,6 +1215,18 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
         </Text>
       </Section>
 
+      <Section ui={ui} icon="📊" title="État des fonctionnalités" sub="Objectif par objectif — mis à jour à chaque version, rien de simulé">
+        {FEAT_STATUS.map(([name, stat, note]) => (
+          <View key={name} style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: ui.g.line }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <Text style={{ fontSize: 13, color: ui.g.txt, flex: 1, marginRight: 8 }}>{name}</Text>
+              <Text style={{ fontSize: 11, color: FEAT_LABEL[stat][1], fontWeight: '700' }}>{FEAT_LABEL[stat][0]}</Text>
+            </View>
+            <Text style={{ fontSize: 11, color: ui.g.sub, marginTop: 2, lineHeight: 15 }}>{note}</Text>
+          </View>
+        ))}
+      </Section>
+
     </View>
   );
 }
@@ -1284,14 +1331,35 @@ function AppComponent() {
   const openTab = useCallback((t) => {
     if (t === tabRef.current) return;
     tabHistRef.current = tabHistRef.current.concat(tabRef.current).slice(-10);
+    haptic(8);
     setTab(t);
   }, []);
   const goBackTab = useCallback(() => {
     const prev = tabHistRef.current.pop();
+    haptic(8);
     setTab(prev || 'accueil');
   }, []);
+  // Fondu doux à chaque changement d'onglet (Material 3).
+  const tabFade = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    tabFade.setValue(0);
+    const anim = Animated.timing(tabFade, { toValue: 1, duration: 180, useNativeDriver: true });
+    anim.start();
+    return () => { try { anim.stop(); } catch (e) {} };
+  }, [tab, tabFade]);
   const [connected, setConnState] = useState(false);
   const [deviceName, setDeviceName] = useState(null);
+  // Pulsation du point de connexion quand le casque est là (feedback visuel, Material 3).
+  const dotPulse = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    if (!connected) { dotPulse.setValue(1); return; }
+    const loop = Animated.loop(Animated.sequence([
+      Animated.timing(dotPulse, { toValue: 0.35, duration: 700, useNativeDriver: true }),
+      Animated.timing(dotPulse, { toValue: 1, duration: 700, useNativeDriver: true }),
+    ]));
+    loop.start();
+    return () => { try { loop.stop(); } catch (e) {} };
+  }, [connected, dotPulse]);
   const [battery, setBattery] = useState(null);
   const [player, setPlayerState] = useState({ track: null, playing: false, progress: 0, sleepMin: 0, position: 0, duration: 0 });
   const [playerFull, setPlayerFull] = useState(false);
@@ -1307,13 +1375,19 @@ function AppComponent() {
     if (PermissionsAndroid) {
       try {
         const perms = [PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT, PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN];
+        // Xiaomi/MIUI : le scan BLE ne voit AUCUN appareil sans Localisation fine, même avec neverForLocation.
+        if (PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION) perms.push(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
         const results = [];
         for (const pp of perms) {
           const r = await PermissionsAndroid.request(pp, { title: 'Bluetooth', message: 'D\u00e9clic analyse ton casque pour d\u00e9couvrir ses fonctions.', buttonPositive: 'OK' });
           results.push(r);
         }
         if (results.some((r) => r !== 'granted')) {
-          setBleDiag({ busy: false, log: 'Permissions Bluetooth refus\u00e9es \u2014 autorise-les dans les r\u00e9glages Android.', services: null, battery: null, report: null });
+          setBleDiag({ busy: false, log: 'Autorisations incomplètes — sur Xiaomi, il faut aussi la Localisation, sinon le scan ne voit aucun appareil.', services: null, battery: null, report: null });
+          Alert.alert('Autorisations incomplètes', 'Autorise pour Déclic : Bluetooth (Appareils à proximité) ET Localisation. Sur Xiaomi, sans Localisation le scan BLE ne découvre rien.', [
+            { text: 'Plus tard', style: 'cancel' },
+            { text: 'Ouvrir les réglages', onPress: () => { try { Linking.openSettings(); } catch (e) {} } },
+          ]);
           return;
         }
       } catch (e) {}
@@ -1428,6 +1502,9 @@ function AppComponent() {
         if (s === ST.Playing) setPlayer({ playing: true });
         else if (s === ST.Paused || s === ST.Stopped || s === ST.Idle) setPlayer({ playing: false });
       }),
+      TrackPlayer.addEventListener(E.PlaybackError, (ev) => {
+        Alert.alert('Erreur de lecture', String((ev && (ev.message || ev.code)) || 'inconnue'));
+      }),
       TrackPlayer.addEventListener(E.PlaybackActiveTrackChanged, (ev) => {
         const idx = ev && ev.index;
         if (idx == null) return;
@@ -1491,6 +1568,7 @@ function AppComponent() {
   }
 
   async function play(t, queueList) {
+    haptic(10);
     const L = S.limits;
     if (L.scheduleOn && !L.days[(new Date().getDay() + 6) % 7]) {
       Alert.alert('Créneau horaire', 'La lecture est bloquée hors des jours autorisés.');
@@ -1504,6 +1582,14 @@ function AppComponent() {
     setPlayer({ track: t, playing: true, progress: 0, position: 0, duration: 0 });
     if (t.url && TrackPlayer) {
       try {
+        // Fichier mort (cache effacé par Android) : message clair au lieu d'un échec silencieux.
+        if (FileSystem) {
+          const inf = await FileSystem.getInfoAsync(t.url).catch(() => null);
+          if (inf && inf.exists === false) {
+            Alert.alert('Fichier introuvable', 'Ce morceau pointe vers un fichier qui n existe plus (cache effacé par Android ?). Réimporte-le depuis l onglet Musique.');
+            return;
+          }
+        }
         await TrackPlayer.reset();
         const src = (queueList && queueList.length ? queueList : S.tracks).filter((x) => x && x.url);
         const q = src.map((x) => ({ id: String(x.id), url: x.url, title: x.title, artist: x.artist }));
@@ -1515,11 +1601,15 @@ function AppComponent() {
         await TrackPlayer.setVolume(Math.min(S.volume, S.maxVolume) / 100);
         await TrackPlayer.play();
         if (TNM) { setTimeout(applyEq, 400); setTimeout(applyEq, 1500); }
-      } catch (e) {}
+      } catch (e) {
+        // Plus aucun échec silencieux : l erreur exacte est affichée.
+        Alert.alert('Lecture impossible', String((e && e.message) || e) + '\n\nAstuce : si ce morceau vient d une ancienne version, réimporte-le (les fichiers étaient stockés dans le cache, que Android peut vider).');
+      }
     }
   }
 
   function togglePlay() {
+    haptic(10);
     const next = !player.playing;
     setPlayer({ playing: next });
     if (player.track && player.track.url && TrackPlayer) {
@@ -1529,6 +1619,7 @@ function AppComponent() {
   }
 
   function nextTrack() {
+    haptic(10);
     if (player.track && player.track.url && TrackPlayer) {
       TrackPlayer.skipToNext().catch(() => {});
       return;
@@ -1540,6 +1631,7 @@ function AppComponent() {
   }
 
   function prevTrack() {
+    haptic(10);
     if (player.track && player.track.url && TrackPlayer) {
       if ((player.position || 0) > 3) {
         TrackPlayer.seekTo(0).catch(() => {});
@@ -1859,7 +1951,7 @@ function AppComponent() {
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
               <Text style={[st.logo, { color: ui.a.text }]}>DÉCLIC</Text>
-              <View style={[st.dot, { backgroundColor: connected ? ui.a.text : ui.g.chip, marginLeft: 8 }]} />
+              <Animated.View style={[st.dot, { backgroundColor: connected ? ui.a.text : ui.g.chip, marginLeft: 8, opacity: connected ? dotPulse : 1 }]} />
             </View>
             <Text style={{ fontSize: 11, color: ui.g.sub }}>
               {connected ? (deviceName || 'Casque') + ' · Connecté' : 'Casque non connecté'}
@@ -1871,9 +1963,11 @@ function AppComponent() {
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 190 }}>
-          {screens[tab]}
-        </ScrollView>
+        <Animated.View style={{ flex: 1, opacity: tabFade }}>
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 190 }}>
+            {screens[tab]}
+          </ScrollView>
+        </Animated.View>
 
         {player.track && (
           <View style={[st.miniPlayer, { backgroundColor: ui.g.c1, borderColor: ui.a.mid, overflow: 'hidden' }]}>

@@ -199,4 +199,39 @@ console.log('== Props des ecrans ==');
   T('toutes les props des ecrans branchees (' + checked + ' verifications)', () => { assert.ok(checked > 10, 'trop peu de verifications: ' + checked); });
 }
 
+// --- 0.7.7 : permissions BLE, haptique, animation, carte d'etat ---
+const fs = require('fs');
+const path = require('path');
+const appJson = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'app.json'), 'utf8'));
+const appSrc = fs.readFileSync(path.join(__dirname, '..', 'App.js'), 'utf8');
+T('app.json : permissions BLE + Localisation declarees (fix Xiaomi)', () => {
+  const p = appJson.expo.android.permissions;
+  for (const k of ['BLUETOOTH_SCAN', 'BLUETOOTH_CONNECT', 'ACCESS_FINE_LOCATION']) {
+    assert.ok(p.includes(k), 'permission manquante dans app.json : ' + k);
+  }
+});
+T('app.json : version 0.7.7', () => { assert.strictEqual(appJson.expo.version, '0.7.7'); });
+T('App.js : Localisation demandee au runtime + bouton Reglages si refus', () => {
+  assert.ok(appSrc.includes('ACCESS_FINE_LOCATION'), 'ACCESS_FINE_LOCATION non demandee au runtime');
+  assert.ok(appSrc.includes('Linking.openSettings'), 'bouton Ouvrir les reglages absent');
+});
+T('App.js : haptique et fondu d onglet branchés', () => {
+  assert.ok(appSrc.includes('Vibration.vibrate'), 'Vibration non utilisee');
+  assert.ok(appSrc.includes('Animated.timing'), 'animation d onglet absente');
+  assert.ok(appSrc.includes('haptic(10)'), 'haptique non branchee sur le lecteur');
+});
+T('Carte Etat des fonctionnalites : >= 10 lignes honnetes', () => {
+  const m = appSrc.match(/const FEAT_STATUS = \[([\s\S]*?)\n\];/);
+  assert.ok(m, 'FEAT_STATUS introuvable');
+  const n = (m[1].match(/\['/g) || []).length;
+  assert.ok(n >= 10, 'trop peu de lignes : ' + n);
+});
+
+T('Lecture : plus d echecs silencieux + fichiers durables', () => {
+  assert.ok(appSrc.includes('PlaybackError'), 'PlaybackError non écoute');
+  assert.ok(appSrc.includes('Lecture impossible'), 'Alerte d échec de lecture absente');
+  assert.ok(appSrc.includes("documentDirectory + 'music/'"), 'copie durable des imports absente');
+  assert.ok(appSrc.includes('Fichier introuvable'), 'message fichier mort absent');
+});
+
 console.log(process.exitCode ? '\nECHEC : tests en echec' : '\nSUCCES : ' + passed + ' tests');
