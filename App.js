@@ -28,8 +28,9 @@ try { SecureStore = require('expo-secure-store'); } catch (e) {}
 let LinearGradient = null;
 try { LinearGradient = require('expo-linear-gradient'); } catch (e) {}
 const LGView = LinearGradient ? LinearGradient.LinearGradient : null;
+// expo-av : chargé LAZY (au premier clic), jamais au démarrage —
+// aucun module ne doit pouvoir empêcher l'app de s'ouvrir.
 let ExpoAV = null;
-try { ExpoAV = require('expo-av'); } catch (e) {}
 
 // --- Clic mécanique court (WAV généré à la volée, aucun fichier embarqué) ---
 function bytesToB64(bytes) {
@@ -46,6 +47,7 @@ function bytesToB64(bytes) {
 let clickSound = null;
 let clickBuilding = null;
 async function buildClick() {
+  if (!ExpoAV) { try { ExpoAV = require('expo-av'); } catch (e) { ExpoAV = false; } }
   if (clickSound || !ExpoAV || !ExpoAV.Audio || !FileSystem) return clickSound || null;
   if (!clickBuilding) {
     clickBuilding = (async () => {
@@ -1558,17 +1560,23 @@ function AppComponent() {
     return () => clearTimeout(watchdog);
   }, []);
 
-  // Initialisation du moteur audio — dans son PROPRE effet.
+  // Initialisation du moteur audio — dans son PROPRE effet, différé après le rendu,
+  // et intégralement protégée : JAMAIS d'exception au démarrage à cause du lecteur.
   // (Bug 0.7.3-0.7.8 : cet appel était placé APRES le return de l'effet précédent,
   // donc jamais exécuté → "The player is not initialized. Call setup() first.")
   useEffect(() => {
-    if (!TrackPlayer) return;
-    TrackPlayer.setupPlayer()
-      .then(() => TrackPlayer.updateOptions({
-        capabilities: ['play', 'pause', 'skipToNext', 'skipToPrevious', 'seekTo', 'stop'],
-        compactCapabilities: ['play', 'pause'],
-      }))
-      .catch(() => {});
+    const t = setTimeout(() => {
+      try {
+        if (!TrackPlayer) return;
+        TrackPlayer.setupPlayer()
+          .then(() => TrackPlayer.updateOptions({
+            capabilities: ['play', 'pause', 'skipToNext', 'skipToPrevious', 'seekTo', 'stop'],
+            compactCapabilities: ['play', 'pause'],
+          }))
+          .catch(() => {});
+      } catch (e) {}
+    }, 400);
+    return () => clearTimeout(t);
   }, []);
 
   const scheme = useColorScheme();

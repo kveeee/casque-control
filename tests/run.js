@@ -252,7 +252,15 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
   }
   assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
 });
-T('app.json : version 0.7.10', () => { assert.strictEqual(appJson.expo.version, '0.7.10'); });
+T('app.json : version 0.7.11', () => { assert.strictEqual(appJson.expo.version, '0.7.11'); });
+T('Démarrage blindé : expo-av lazy + setup différé et protégé', () => {
+  const top = appSrc.slice(0, appSrc.indexOf('function AppComponent'));
+  assert.ok(!top.includes("require('expo-av')"), 'expo-av chargé au démarrage (interdit)');
+  const iSetup = appSrc.indexOf('TrackPlayer.setupPlayer()');
+  const seg = appSrc.slice(appSrc.lastIndexOf('Initialisation du moteur audio', iSetup), iSetup + 400);
+  assert.ok(seg.includes('try {'), 'setupPlayer non protégé par try');
+  assert.ok(seg.includes('setTimeout'), 'setupPlayer non différé');
+});
 T('CRITIQUE : pas de code mort apres le return du chien de garde (bug 0.7.3-0.7.8)', () => {
   assert.ok(!/clearTimeout\(watchdog\);[\s\S]{0,10}if \(TrackPlayer\)/.test(appSrc),
     'code mort : if (TrackPlayer) apres le return = setupPlayer jamais execute');
