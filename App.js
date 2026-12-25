@@ -1343,14 +1343,16 @@ function AppComponent() {
     try {
       const stt = await mgr.state();
       if (stt !== 'poweredOn') { setBleDiag({ busy: false, log: 'Bluetooth est ' + stt + ' \u2014 active-le.', services: null, battery: null, report: null }); return; }
-      setBleDiag((s) => ({ ...s, log: 'Recherche du casque en BLE (12 s max)\u2026' }));
+      setBleDiag((s) => ({ ...s, log: 'Recherche du casque en BLE (15 s max)\u2026' }));
       const target = (deviceName || 'oraimo').toLowerCase();
+      const seen = new Map();
       const found = await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { try { mgr.stopDeviceScan(); } catch (e) {} reject(new Error('Casque introuvable en BLE. Assure-toi qu\u2019il est connect\u00e9 (\u00e9cran du casque allum\u00e9) puis r\u00e9essaie.')); }, 12000);
+        const timer = setTimeout(() => { try { mgr.stopDeviceScan(); } catch (e) {} reject(new Error('Casque introuvable en BLE (recherche : oraimo / openloop / ' + (deviceName || '?') + '). Appareils BLE vus autour de toi : ' + ([...seen.keys()].slice(0, 12).join(', ') || 'AUCUN \u2014 active la Localisation du t\u00e9l\u00e9phone et mets le casque en mode appairage, puis r\u00e9essaie.'))); }, 15000);
         mgr.startDeviceScan(null, null, (err, d) => {
           if (err) { clearTimeout(timer); try { mgr.stopDeviceScan(); } catch (e) {} reject(err); return; }
+          if (d && (d.name || d.localName)) seen.set(d.name || d.localName, true);
           const n = ((d && (d.name || d.localName)) || '').toLowerCase();
-          if (n && (n.includes('oraimo') || (deviceName && n.includes(target)))) {
+          if (n && (n.includes('oraimo') || n.includes('openloop') || (deviceName && n.includes(target)))) {
             clearTimeout(timer); try { mgr.stopDeviceScan(); } catch (e) {} resolve(d);
           }
         });
