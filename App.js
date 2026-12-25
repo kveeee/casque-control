@@ -28,58 +28,22 @@ try { SecureStore = require('expo-secure-store'); } catch (e) {}
 let LinearGradient = null;
 try { LinearGradient = require('expo-linear-gradient'); } catch (e) {}
 const LGView = LinearGradient ? LinearGradient.LinearGradient : null;
-// expo-av : chargé LAZY (au premier clic), jamais au démarrage —
-// aucun module ne doit pouvoir empêcher l'app de s'ouvrir.
-let ExpoAV = null;
 
-// --- Clic mécanique court (WAV généré à la volée, aucun fichier embarqué) ---
-function bytesToB64(bytes) {
-  const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  let out = '';
-  for (let i = 0; i < bytes.length; i += 3) {
-    const b0 = bytes[i], b1 = bytes[i + 1], b2 = bytes[i + 2];
-    out += A[b0 >> 2] + A[((b0 & 3) << 4) | ((b1 || 0) >> 4)]
-      + (b1 == null ? '=' : A[((b1 & 15) << 2) | ((b2 || 0) >> 6)])
-      + (b2 == null ? '=' : A[b2 & 63]);
-  }
-  return out;
+// ---- JOURNAL DE DÉMARRAGE + PIÈGE D'ERREURS FATALES (0.7.13) ----
+// Si une erreur fatale survient, elle est AFFICHÉE À L'ÉCRAN au lieu de fermer l'app.
+const BOOT_LOG = [];
+const logBoot = (s) => { BOOT_LOG.push(s); if (BOOT_LOG.length > 50) BOOT_LOG.shift(); };
+let fatalErr = null;
+let fatalNotifs = [];
+function recordFatal(e) {
+  fatalErr = { msg: String((e && (e.message || e)) || 'inconnue'), stack: String((e && e.stack) || '').slice(0, 1600), log: BOOT_LOG.join('  \u2022  ') };
+  logBoot('ERREUR FATALE: ' + fatalErr.msg.slice(0, 80));
+  for (const f of fatalNotifs) { try { f(); } catch (_) {} }
 }
-let clickSound = null;
-let clickBuilding = null;
-async function buildClick() {
-  if (!ExpoAV) { try { ExpoAV = require('expo-av'); } catch (e) { ExpoAV = false; } }
-  if (clickSound || !ExpoAV || !ExpoAV.Audio || !FileSystem) return clickSound || null;
-  if (!clickBuilding) {
-    clickBuilding = (async () => {
-      try {
-        const rate = 22050, dur = 0.05, n = Math.floor(rate * dur);
-        const data = new Uint8Array(44 + n * 2);
-        const dv = new DataView(data.buffer);
-        const wstr = (off, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(off + i, s.charCodeAt(i)); };
-        wstr(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); wstr(8, 'WAVE');
-        wstr(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
-        dv.setUint32(24, rate, true); dv.setUint32(28, rate * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
-        wstr(36, 'data'); dv.setUint32(40, n * 2, true);
-        for (let i = 0; i < n; i++) {
-          const t = i / rate;
-          const env = Math.exp(-t * 90);
-          const v = Math.sin(2 * Math.PI * 1400 * t) * env * 0.22;
-          dv.setInt16(44 + i * 2, Math.round(v * 32767), true);
-        }
-        const path = FileSystem.cacheDirectory + 'declic-click.wav';
-        await FileSystem.writeAsStringAsync(path, bytesToB64(data), { encoding: FileSystem.EncodingType.Base64 });
-        const { sound } = await ExpoAV.Audio.Sound.createAsync({ uri: path }, { volume: 0.35, shouldPlay: false });
-        clickSound = sound;
-      } catch (e) { clickBuilding = null; }
-      return clickSound;
-    })();
-  }
-  return clickBuilding;
+if (global.ErrorUtils && global.ErrorUtils.setGlobalHandler) {
+  global.ErrorUtils.setGlobalHandler((e, isFatal) => { recordFatal(e); });
 }
-// Le clic ne joue que si la musique est silencieuse : sinon il peut prendre le focus
-// audio Android et couper la lecture (défaut du système, contourné volontairement).
-let clickAllowed = true;
-const click = () => { if (!clickAllowed) return; buildClick().then((s) => { if (s) s.replayAsync().catch(() => {}); }); };
+
 const { readAudioTags, cleanTrackTitle } = require('./lib/metadata');
 let BleManagerClass = null;
 try { BleManagerClass = require('react-native-ble-plx').BleManager; } catch (e) {}
@@ -1377,6 +1341,7 @@ class ErrorBoundary extends React.Component {
 
 function AppComponent() {
   const [ready, setReady] = useState(false);
+  const [fatal, setFatal] = useState(null);
   const [bootNote, setBootNote] = useState('');
   const [S, setS] = useState(DEFAULT_STATE);
   const [tab, setTab] = useState('appareil');
@@ -1432,7 +1397,6 @@ function AppComponent() {
   const [battery, setBattery] = useState(null);
   const [player, setPlayerState] = useState({ track: null, playing: false, progress: 0, sleepMin: 0, position: 0, duration: 0 });
   const [playerFull, setPlayerFull] = useState(false);
-  useEffect(() => { clickAllowed = !player.playing; }, [player.playing]);
   const [eqInfo, setEqInfo] = useState(null);
   const [casqueBusy, setCasqueBusy] = useState(false);
   const [outputs, setOutputs] = useState([]);
@@ -1559,25 +1523,13 @@ function AppComponent() {
     })();
     return () => clearTimeout(watchdog);
   }, []);
+  useEffect(() => { logBoot('état sauvegardé : ' + (Array.isArray(S.tracks) ? S.tracks.length : 0) + ' morceau(x)'); }, [ready]);
 
-  // Initialisation du moteur audio — dans son PROPRE effet, différé après le rendu,
-  // et intégralement protégée : JAMAIS d'exception au démarrage à cause du lecteur.
-  // (Bug 0.7.3-0.7.8 : cet appel était placé APRES le return de l'effet précédent,
-  // donc jamais exécuté → "The player is not initialized. Call setup() first.")
-  useEffect(() => {
-    const t = setTimeout(() => {
-      try {
-        if (!TrackPlayer) return;
-        TrackPlayer.setupPlayer()
-          .then(() => TrackPlayer.updateOptions({
-            capabilities: ['play', 'pause', 'skipToNext', 'skipToPrevious', 'seekTo', 'stop'],
-            compactCapabilities: ['play', 'pause'],
-          }))
-          .catch(() => {});
-      } catch (e) {}
-    }, 400);
-    return () => clearTimeout(t);
-  }, []);
+  // Initialisation du moteur audio : RETIRÉE DU DÉMARRAGE en 0.7.13.
+  // 0.7.8 (dernière version qui s'est ouverte sur le téléphone de l'utilisateur)
+  // n'exécutait PAS setupPlayer à l'ouverture (code mort) : on revient exactement à
+  // ce comportement. L'init se fait paresseusement dans play(), juste avant lecture.
+  useEffect(() => { logBoot('UI prête (lecteur : init à la première lecture)'); }, []);
 
   const scheme = useColorScheme();
 
@@ -1990,6 +1942,27 @@ function AppComponent() {
   useEffect(() => {
     if (ready && bootNote) Alert.alert('Diagnostic démarrage', bootNote);
   }, [ready, bootNote]);
+
+  // Piège fatal : toute erreur JS non attrapée s'AFFICHE ici au lieu de fermer l'app.
+  useEffect(() => {
+    const notify = () => setFatal(fatalErr ? { ...fatalErr } : null);
+    fatalNotifs.push(notify);
+    return () => { const i = fatalNotifs.indexOf(notify); if (i >= 0) fatalNotifs.splice(i, 1); };
+  }, []);
+  if (fatal) {
+    return (
+      <View style={{ flex: 1, backgroundColor: '#141018', padding: 20, paddingTop: 60 }}>
+        <Text style={{ fontSize: 18, fontWeight: '700', color: '#ffb4b4', marginBottom: 10 }}>⚠️ Erreur de démarrage (piégée — l'app reste ouverte)</Text>
+        <ScrollView style={{ flex: 1 }}>
+          <Text style={{ fontSize: 13, color: '#ffe2e2', marginBottom: 12, fontWeight: '600' }}>{fatal.msg}</Text>
+          <Text style={{ fontSize: 11, color: '#cfc6da', marginBottom: 14 }}>{fatal.stack}</Text>
+          <Text style={{ fontSize: 12, fontWeight: '700', color: '#9ad9b4', marginBottom: 6 }}>Journal de démarrage :</Text>
+          <Text style={{ fontSize: 11, color: '#cfc6da', marginBottom: 20 }}>{fatal.log}</Text>
+          <Text style={{ fontSize: 12, color: '#8f86a0' }}>Envoie une capture de cet écran à l'assistant : cette erreur est la cause exacte du plantage, elle permet un correctif précis.</Text>
+        </ScrollView>
+      </View>
+    );
+  }
 
   if (!ready) return null;
 

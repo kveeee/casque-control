@@ -252,7 +252,7 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
   }
   assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
 });
-T('app.json : version 0.7.12', () => { assert.strictEqual(appJson.expo.version, '0.7.12'); });
+T('app.json : version 0.7.13', () => { assert.strictEqual(appJson.expo.version, '0.7.13'); });
 T('CRITIQUE (bug 0.7.9-0.7.11) : tout module requis existe dans package.json/node_modules', () => {
   // Si un require vise un paquet absent, Metro abandonne la dependance dans la table du
   // bundle en gardant les indices du code : TOUTES les resolutions suivantes sont decalees
@@ -274,28 +274,41 @@ T('CRITIQUE (bug 0.7.9-0.7.11) : tout module requis existe dans package.json/nod
     else if (!fs.existsSync('node_modules/' + name)) missing.push(name + ' (non installe)');
   }
   assert.strictEqual(missing.length, 0, 'modules requis introuvables : ' + missing.join(', '));
-  assert.ok(names.has('expo-av'), 'expo-av doit rester reference (sons de clic)');
+  assert.ok(!names.has('expo-av'), 'expo-av interdit dans App.js (retire en 0.7.13 pour stabiliser le demarrage)');
 });
-T('Démarrage blindé : expo-av lazy + setup différé et protégé', () => {
-  // Le require('expo-av') ne doit exister QUE dans buildClick (lazy), pas au chargement du module.
-  const top = appSrc.slice(0, appSrc.indexOf('async function buildClick'));
-  assert.ok(!top.includes("require('expo-av')"), 'expo-av chargé au démarrage (interdit)');
-  assert.ok(appSrc.includes("ExpoAV = require('expo-av')"), 'chargement lazy expo-av absent');
+T('Démarrage = 0.7.8 prouvé : AUCUN setupPlayer à l\'ouverture, init uniquement dans play()', () => {
+  assert.ok(!appSrc.includes('expo-av'), 'expo-av encore référencé dans App.js (retiré en 0.7.13)');
   const iSetup = appSrc.indexOf('TrackPlayer.setupPlayer()');
-  const seg = appSrc.slice(appSrc.lastIndexOf('Initialisation du moteur audio', iSetup), iSetup + 400);
-  assert.ok(seg.includes('try {'), 'setupPlayer non protégé par try');
-  assert.ok(seg.includes('setTimeout'), 'setupPlayer non différé');
+  assert.ok(iSetup > 0, 'setupPlayer absent (lecture impossible)');
+  const iPlay = appSrc.indexOf('async function play(');
+  assert.ok(iPlay > 0 && iSetup > iPlay, 'setupPlayer doit être appelé UNIQUEMENT dans play() (jamais au démarrage)');
+  assert.ok(appSrc.includes('RETIRÉE DU DÉMARRAGE'), 'commentaire de retrait du setup manquant');
+});
+T('Piège d erreurs fatales : l erreur s affiche à l écran au lieu de fermer l app', () => {
+  assert.ok(appSrc.includes('setGlobalHandler'), 'handler global absent');
+  assert.ok(appSrc.includes('recordFatal'), 'recordFatal absent');
+  assert.ok(appSrc.includes('Erreur de démarrage (piégée'), 'écran d erreur fatal absent');
+  assert.ok(appSrc.includes('logBoot'), 'journal de démarrage absent');
+  // Le piège doit être posé AVANT tout autre code sensible du module (début de fichier).
+  const iHandler = appSrc.indexOf('setGlobalHandler');
+  const iPalette = appSrc.indexOf("require('./lib/palette')");
+  assert.ok(iHandler > 0 && iPalette > iHandler, 'le piège doit être posé avant les requires sensibles');
 });
 T('CRITIQUE : pas de code mort apres le return du chien de garde (bug 0.7.3-0.7.8)', () => {
   assert.ok(!/clearTimeout\(watchdog\);[\s\S]{0,10}if \(TrackPlayer\)/.test(appSrc),
     'code mort : if (TrackPlayer) apres le return = setupPlayer jamais execute');
-  assert.ok(appSrc.includes(".then(() => TrackPlayer.updateOptions"),
-    'effet d initialisation du lecteur absent');
+  // Depuis 0.7.13 : plus d init au demarrage du tout ; l init vit dans play().
+  const iPlay = appSrc.indexOf('async function play(');
+  const iRetry = appSrc.indexOf('TrackPlayer.setupPlayer()');
+  assert.ok(iRetry > iPlay, 'la re-tente d init du lecteur doit vivre dans play()');
 });
-T('Effets sonores : clic WAV genere + branche sur navigation et lecteur', () => {
-  assert.ok(appSrc.includes('declic-click.wav'), 'generateur de clic absent');
-  assert.ok(appSrc.includes('bytesToB64'), 'encodeur base64 absent');
-  assert.ok(appSrc.includes('replayAsync'), 'replay du clic absent');
+T('Capteur de crash natif : plugin present et référence dans app.json', () => {
+  const fs2 = require('fs');
+  assert.ok(fs2.existsSync('plugins/withNativeCrashLog.js'), 'plugin withNativeCrashLog absent');
+  const plug = fs2.readFileSync('plugins/withNativeCrashLog.js', 'utf8');
+  assert.ok(plug.includes('setDefaultUncaughtExceptionHandler'), 'capteur Java absent du plugin');
+  assert.ok(plug.includes('Toast'), 'Toast absent du plugin');
+  assert.ok(JSON.stringify(appJson.expo.plugins).includes('withNativeCrashLog'), 'plugin non référence dans app.json');
 });
 
 console.log(process.exitCode ? '\nECHEC : tests en echec' : '\nSUCCES : ' + passed + ' tests');

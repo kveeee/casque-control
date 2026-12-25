@@ -2,7 +2,7 @@
   "expo": {
     "name": "Déclic",
     "slug": "casque-control",
-    "version": "0.7.12",
+    "version": "0.7.13",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#070606",
@@ -43,6 +43,7 @@
     },
     "plugins": [
       "./plugins/withNeverForLocation",
+      "./plugins/withNativeCrashLog",
       [
         "expo-document-picker"
       ]
