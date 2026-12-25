@@ -210,7 +210,6 @@ T('app.json : permissions BLE + Localisation declarees (fix Xiaomi)', () => {
     assert.ok(p.includes(k), 'permission manquante dans app.json : ' + k);
   }
 });
-T('app.json : version 0.7.7', () => { assert.strictEqual(appJson.expo.version, '0.7.7'); });
 T('App.js : Localisation demandee au runtime + bouton Reglages si refus', () => {
   assert.ok(appSrc.includes('ACCESS_FINE_LOCATION'), 'ACCESS_FINE_LOCATION non demandee au runtime');
   assert.ok(appSrc.includes('Linking.openSettings'), 'bouton Ouvrir les reglages absent');
@@ -233,5 +232,26 @@ T('Lecture : plus d echecs silencieux + fichiers durables', () => {
   assert.ok(appSrc.includes("documentDirectory + 'music/'"), 'copie durable des imports absente');
   assert.ok(appSrc.includes('Fichier introuvable'), 'message fichier mort absent');
 });
+T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affiche)', () => {
+  const bs = String.fromCharCode(92);
+  const hexs = new Set('0123456789abcdefABCDEF');
+  let bugs = 0;
+  for (const line of appSrc.split('\n')) {
+    let i = 0, first = -1;
+    while (i < line.length - 5) {
+      if (line[i] === bs && line[i + 1] === 'u' && hexs.has(line[i + 2]) && hexs.has(line[i + 3]) && hexs.has(line[i + 4]) && hexs.has(line[i + 5])) {
+        if (first < 0) first = i;
+        i += 6;
+      } else i++;
+    }
+    if (first >= 0) {
+      const before = line.slice(0, first);
+      const inString = (before.split("'").length - 1) % 2 === 1 || (before.split('"').length - 1) % 2 === 1;
+      if (!inString) bugs++;
+    }
+  }
+  assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
+});
+T('app.json : version 0.7.8', () => { assert.strictEqual(appJson.expo.version, '0.7.8'); });
 
 console.log(process.exitCode ? '\nECHEC : tests en echec' : '\nSUCCES : ' + passed + ' tests');

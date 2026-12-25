@@ -9,6 +9,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Feedback haptique léger (Material 3) — silencieux si indisponible.
 const haptic = (ms) => { try { Vibration.vibrate(ms || 10); } catch (e) {} };
+// Ordre horizontal des onglets (pour l'animation directionnelle gauche/droite).
+const TAB_ORDER = ['accueil', 'musique', 'appareil', 'reglages'];
 
 let DocumentPicker = null;
 let FileSystem = null;
@@ -336,7 +338,7 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
       <Card ui={ui} style={{ marginBottom: 12 }}>
         <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 4 }}>{'\ud83d\udd2c'} Diagnostic BLE (phase 0.7)</Text>
         <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18, marginBottom: 10 }}>
-          Lit la liste des services internes du casque (protocole). Aucune donn\u00e9e n'est envoy\u00e9e sur Internet \u2014 le rapport reste sur le t\u00e9l\u00e9phone.
+          Lit la liste des services internes du casque (protocole). Aucune donnée n'est envoyée sur Internet — le rapport reste sur le téléphone.
         </Text>
         <TouchableOpacity
           onPress={runBleDiag}
@@ -361,7 +363,7 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
                     {shortUuid(sv.uuid)} {lab ? '\u2014 ' + lab : '\u2014 CONSTRUCTEUR (\u00e0 \u00e9tudier)'}
                   </Text>
                   <Text style={{ fontSize: 11, color: ui.g.sub }}>
-                    {sv.chars.length} caract\u00e9ristique(s){sv.chars.length ? ' : ' + sv.chars.map((c) => shortUuid(c.uuid)).join(', ') : ''}
+                    {sv.chars.length} caractéristique(s){sv.chars.length ? ' : ' + sv.chars.map((c) => shortUuid(c.uuid)).join(', ') : ''}
                   </Text>
                 </View>
               );
@@ -1328,25 +1330,36 @@ function AppComponent() {
   const tabHistRef = useRef([]);
   const tabRef = useRef(tab);
   tabRef.current = tab;
+  const tabDirRef = useRef(1);
   const openTab = useCallback((t) => {
     if (t === tabRef.current) return;
+    const a = TAB_ORDER.indexOf(tabRef.current);
+    const b = TAB_ORDER.indexOf(t);
+    tabDirRef.current = a >= 0 && b >= 0 && b < a ? -1 : 1;
     tabHistRef.current = tabHistRef.current.concat(tabRef.current).slice(-10);
     haptic(8);
     setTab(t);
   }, []);
   const goBackTab = useCallback(() => {
     const prev = tabHistRef.current.pop();
+    tabDirRef.current = -1;
     haptic(8);
     setTab(prev || 'accueil');
   }, []);
-  // Fondu doux à chaque changement d'onglet (Material 3).
+  // Transition directionnelle : l'écran glisse depuis la gauche/droite + fondu (Material 3).
   const tabFade = useRef(new Animated.Value(1)).current;
+  const tabSlide = useRef(new Animated.Value(0)).current;
   useEffect(() => {
+    const dir = tabDirRef.current || 1;
     tabFade.setValue(0);
-    const anim = Animated.timing(tabFade, { toValue: 1, duration: 180, useNativeDriver: true });
+    tabSlide.setValue(28 * dir);
+    const anim = Animated.parallel([
+      Animated.timing(tabFade, { toValue: 1, duration: 220, useNativeDriver: true }),
+      Animated.timing(tabSlide, { toValue: 0, duration: 220, useNativeDriver: true }),
+    ]);
     anim.start();
     return () => { try { anim.stop(); } catch (e) {} };
-  }, [tab, tabFade]);
+  }, [tab, tabFade, tabSlide]);
   const [connected, setConnState] = useState(false);
   const [deviceName, setDeviceName] = useState(null);
   // Pulsation du point de connexion quand le casque est là (feedback visuel, Material 3).
@@ -1586,7 +1599,7 @@ function AppComponent() {
         if (FileSystem) {
           const inf = await FileSystem.getInfoAsync(t.url).catch(() => null);
           if (inf && inf.exists === false) {
-            Alert.alert('Fichier introuvable', 'Ce morceau pointe vers un fichier qui n existe plus (cache effacé par Android ?). Réimporte-le depuis l onglet Musique.');
+            Alert.alert('Fichier introuvable', 'Ce morceau pointe vers un fichier qui n’existe plus (cache effacé par Android ?). Réimporte-le depuis l’onglet Musique.');
             return;
           }
         }
@@ -1963,7 +1976,7 @@ function AppComponent() {
           </TouchableOpacity>
         </View>
 
-        <Animated.View style={{ flex: 1, opacity: tabFade }}>
+        <Animated.View style={{ flex: 1, opacity: tabFade, transform: [{ translateX: tabSlide }] }}>
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 190 }}>
             {screens[tab]}
           </ScrollView>
