@@ -252,6 +252,17 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
   }
   assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
 });
-T('app.json : version 0.7.8', () => { assert.strictEqual(appJson.expo.version, '0.7.8'); });
+T('app.json : version 0.7.9', () => { assert.strictEqual(appJson.expo.version, '0.7.9'); });
+T('CRITIQUE : pas de code mort apres le return du chien de garde (bug 0.7.3-0.7.8)', () => {
+  assert.ok(!/clearTimeout\(watchdog\);[\s\S]{0,10}if \(TrackPlayer\)/.test(appSrc),
+    'code mort : if (TrackPlayer) apres le return = setupPlayer jamais execute');
+  assert.ok(appSrc.includes(".then(() => TrackPlayer.updateOptions"),
+    'effet d initialisation du lecteur absent');
+});
+T('Effets sonores : clic WAV genere + branche sur navigation et lecteur', () => {
+  assert.ok(appSrc.includes('declic-click.wav'), 'generateur de clic absent');
+  assert.ok(appSrc.includes('bytesToB64'), 'encodeur base64 absent');
+  assert.ok(appSrc.includes('replayAsync'), 'replay du clic absent');
+});
 
 console.log(process.exitCode ? '\nECHEC : tests en echec' : '\nSUCCES : ' + passed + ' tests');

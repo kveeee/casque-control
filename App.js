@@ -28,6 +28,56 @@ try { SecureStore = require('expo-secure-store'); } catch (e) {}
 let LinearGradient = null;
 try { LinearGradient = require('expo-linear-gradient'); } catch (e) {}
 const LGView = LinearGradient ? LinearGradient.LinearGradient : null;
+let ExpoAV = null;
+try { ExpoAV = require('expo-av'); } catch (e) {}
+
+// --- Clic mécanique court (WAV généré à la volée, aucun fichier embarqué) ---
+function bytesToB64(bytes) {
+  const A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i], b1 = bytes[i + 1], b2 = bytes[i + 2];
+    out += A[b0 >> 2] + A[((b0 & 3) << 4) | ((b1 || 0) >> 4)]
+      + (b1 == null ? '=' : A[((b1 & 15) << 2) | ((b2 || 0) >> 6)])
+      + (b2 == null ? '=' : A[b2 & 63]);
+  }
+  return out;
+}
+let clickSound = null;
+let clickBuilding = null;
+async function buildClick() {
+  if (clickSound || !ExpoAV || !ExpoAV.Audio || !FileSystem) return clickSound || null;
+  if (!clickBuilding) {
+    clickBuilding = (async () => {
+      try {
+        const rate = 22050, dur = 0.05, n = Math.floor(rate * dur);
+        const data = new Uint8Array(44 + n * 2);
+        const dv = new DataView(data.buffer);
+        const wstr = (off, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(off + i, s.charCodeAt(i)); };
+        wstr(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); wstr(8, 'WAVE');
+        wstr(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+        dv.setUint32(24, rate, true); dv.setUint32(28, rate * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+        wstr(36, 'data'); dv.setUint32(40, n * 2, true);
+        for (let i = 0; i < n; i++) {
+          const t = i / rate;
+          const env = Math.exp(-t * 90);
+          const v = Math.sin(2 * Math.PI * 1400 * t) * env * 0.22;
+          dv.setInt16(44 + i * 2, Math.round(v * 32767), true);
+        }
+        const path = FileSystem.cacheDirectory + 'declic-click.wav';
+        await FileSystem.writeAsStringAsync(path, bytesToB64(data), { encoding: FileSystem.EncodingType.Base64 });
+        const { sound } = await ExpoAV.Audio.Sound.createAsync({ uri: path }, { volume: 0.35, shouldPlay: false });
+        clickSound = sound;
+      } catch (e) { clickBuilding = null; }
+      return clickSound;
+    })();
+  }
+  return clickBuilding;
+}
+// Le clic ne joue que si la musique est silencieuse : sinon il peut prendre le focus
+// audio Android et couper la lecture (défaut du système, contourné volontairement).
+let clickAllowed = true;
+const click = () => { if (!clickAllowed) return; buildClick().then((s) => { if (s) s.replayAsync().catch(() => {}); }); };
 const { readAudioTags, cleanTrackTitle } = require('./lib/metadata');
 let BleManagerClass = null;
 try { BleManagerClass = require('react-native-ble-plx').BleManager; } catch (e) {}
@@ -247,11 +297,12 @@ function ToggleRow({ ui, label, desc, value, onChange, disabled }) {
 function deviceIcon(o) {
   if (!o) return '📻';
   const t = String(o.type || '');
-  if (t.indexOf('A2DP') >= 0 || t.indexOf('BLE_HEADSET') >= 0 || t.indexOf('SCO') >= 0) return '🎧';
+  if (t.indexOf('A2DP') >= 0 || t.indexOf('BLE_HEADSET') >= 0 || t.indexOf('HEADSET') >= 0 || t.indexOf('HEADPHONES') >= 0 || t.indexOf('SCO') >= 0) return '🎧';
   if (o.wired) return '🎧';
   if (t.indexOf('SPEAKER') >= 0) return '🔊';
   if (t.indexOf('USB') >= 0) return '🔌';
-  return '📻';
+  // Par défaut : casque — l'app cible des casques, pas des radios.
+  return '🎧';
 }
 
 function deviceKind(o) {
@@ -1204,7 +1255,7 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
           <Text style={{ fontSize: 11, color: ui.g.sub, lineHeight: 17 }}>Fichier JSON Déclic : limites d'écoute, touches, réglages son/couleurs et la LISTE de tes morceaux. ⚠️ Les fichiers audio ne sont pas copiés (seulement leurs chemins locaux) : sur un nouveau téléphone, réimporte tes MP3 d'abord, puis la sauvegarde. Ton PIN n'est jamais exporté.</Text>
         </View>
         <TouchableOpacity onPress={() => openTab && openTab('touches')} style={[st.dashedBtn, { borderColor: ui.g.chip, marginBottom: 8 }]}>
-          <Text style={{ fontSize: 13, color: ui.g.txt }}>🎛 Gestes & touches — configurer</Text>
+          <Text style={{ fontSize: 13, color: ui.g.txt }}>👆 Gestes & touches — configurer</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={onReset} style={[st.dashedBtn, { borderColor: '#e06666' }]}>
           <Text style={{ fontSize: 13, color: '#e06666' }}>Réinitialiser l'application</Text>
@@ -1338,12 +1389,14 @@ function AppComponent() {
     tabDirRef.current = a >= 0 && b >= 0 && b < a ? -1 : 1;
     tabHistRef.current = tabHistRef.current.concat(tabRef.current).slice(-10);
     haptic(8);
+    click();
     setTab(t);
   }, []);
   const goBackTab = useCallback(() => {
     const prev = tabHistRef.current.pop();
     tabDirRef.current = -1;
     haptic(8);
+    click();
     setTab(prev || 'accueil');
   }, []);
   // Transition directionnelle : l'écran glisse depuis la gauche/droite + fondu (Material 3).
@@ -1376,6 +1429,7 @@ function AppComponent() {
   const [battery, setBattery] = useState(null);
   const [player, setPlayerState] = useState({ track: null, playing: false, progress: 0, sleepMin: 0, position: 0, duration: 0 });
   const [playerFull, setPlayerFull] = useState(false);
+  useEffect(() => { clickAllowed = !player.playing; }, [player.playing]);
   const [eqInfo, setEqInfo] = useState(null);
   const [casqueBusy, setCasqueBusy] = useState(false);
   const [outputs, setOutputs] = useState([]);
@@ -1410,7 +1464,15 @@ function AppComponent() {
     const mgr = bleManagerRef.current;
     try {
       const stt = await mgr.state();
-      if (stt !== 'poweredOn') { setBleDiag({ busy: false, log: 'Bluetooth est ' + stt + ' \u2014 active-le.', services: null, battery: null, report: null }); return; }
+      if (stt !== 'poweredOn') {
+        // MIUI signale parfois poweredOff juste après l'activation : on retente une fois.
+        await new Promise((r) => setTimeout(r, 1500));
+        const stt2 = await mgr.state().catch(() => stt);
+        if (stt2 !== 'poweredOn') {
+          setBleDiag({ busy: false, log: 'Le Bluetooth du TÉLÉPHONE est ' + stt2 + ' — active-le dans les réglages rapides (pas seulement le casque). Sur Xiaomi, la Localisation doit aussi être active.', services: null, battery: null, report: null });
+          return;
+        }
+      }
       setBleDiag((s) => ({ ...s, log: 'Recherche du casque en BLE (15 s max)\u2026' }));
       const target = (deviceName || 'oraimo').toLowerCase();
       const seen = new Map();
@@ -1493,13 +1555,19 @@ function AppComponent() {
       if (!done) { done = true; clearTimeout(watchdog); setReady(true); }
     })();
     return () => clearTimeout(watchdog);
-    if (TrackPlayer) {
-      TrackPlayer.setupPlayer().catch(() => {});
-      TrackPlayer.updateOptions({
+  }, []);
+
+  // Initialisation du moteur audio — dans son PROPRE effet.
+  // (Bug 0.7.3-0.7.8 : cet appel était placé APRES le return de l'effet précédent,
+  // donc jamais exécuté → "The player is not initialized. Call setup() first.")
+  useEffect(() => {
+    if (!TrackPlayer) return;
+    TrackPlayer.setupPlayer()
+      .then(() => TrackPlayer.updateOptions({
         capabilities: ['play', 'pause', 'skipToNext', 'skipToPrevious', 'seekTo', 'stop'],
         compactCapabilities: ['play', 'pause'],
-      }).catch(() => {});
-    }
+      }))
+      .catch(() => {});
   }, []);
 
   const scheme = useColorScheme();
@@ -1595,6 +1663,8 @@ function AppComponent() {
     setPlayer({ track: t, playing: true, progress: 0, position: 0, duration: 0 });
     if (t.url && TrackPlayer) {
       try {
+        // Sécurité : si l'init du démarrage a raté, on retente juste avant de jouer.
+        await TrackPlayer.setupPlayer().catch(() => {});
         // Fichier mort (cache effacé par Android) : message clair au lieu d'un échec silencieux.
         if (FileSystem) {
           const inf = await FileSystem.getInfoAsync(t.url).catch(() => null);
@@ -1623,6 +1693,7 @@ function AppComponent() {
 
   function togglePlay() {
     haptic(10);
+    click();
     const next = !player.playing;
     setPlayer({ playing: next });
     if (player.track && player.track.url && TrackPlayer) {
@@ -1633,6 +1704,7 @@ function AppComponent() {
 
   function nextTrack() {
     haptic(10);
+    click();
     if (player.track && player.track.url && TrackPlayer) {
       TrackPlayer.skipToNext().catch(() => {});
       return;
@@ -1645,6 +1717,7 @@ function AppComponent() {
 
   function prevTrack() {
     haptic(10);
+    click();
     if (player.track && player.track.url && TrackPlayer) {
       if ((player.position || 0) > 3) {
         TrackPlayer.seekTo(0).catch(() => {});
