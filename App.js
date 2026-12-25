@@ -378,7 +378,7 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
         <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 4 }}>☰ Sections</Text>
         {[
           { icon: '🎚', title: 'Son', desc: 'Volume, plafond, égaliseur et presets', tab: 'audio' },
-          { icon: '🎛', title: 'Touches', desc: 'Gestes des boutons du casque — Bientôt', tab: 'touches' },
+          { icon: '🎛', title: 'Touches', desc: 'Gestes et macros des boutons — à configurer', tab: 'touches' },
           { icon: '🎨', title: 'Personnalisation', desc: 'Couleurs, dégradés, photo de fond', tab: 'reglages' },
         ].map((sec) => (
           <TouchableOpacity key={sec.tab} onPress={() => openTab && openTab(sec.tab)}
@@ -396,7 +396,7 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
         <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 2 }}>Fonctions du casque — compatibilité</Text>
         <Text style={{ fontSize: 11, color: ui.g.sub, marginBottom: 10 }}>Chaque fonction est honnête : réelle, prévue, ou impossible sur ce modèle.</Text>
         <MatRow ui={ui} status="appareil" icon="🎮" title="Mode jeu" desc="Fonction native du casque (notice oraimo) : appuie 2 secondes sur le bouton tactile — sans app. Marche avec tout casque qui propose ce geste." />
-        <MatRow ui={ui} status="non" icon="🔇" title="ANC / Réduction de bruit" desc="L’OpenLoop est un casque ouvert (open-ear) : il n’a pas d’ANC à piloter. Sur un casque avec ANC, il faudra le protocole du fabricant (Bientôt)." />
+        <MatRow ui={ui} status="non" icon="🔇" title="ANC / Réduction de bruit" desc="L’OpenLoop est un casque ouvert (open-ear) : il n’a pas d’ANC à piloter. Sur un casque avec ANC, il faudra le protocole du fabricant (l'objectif de la phase protocole)." />
         <MatRow ui={ui} status="bientot" icon="🔋" title="Batterie du casque" desc="La plupart des casques ne la diffusent que via leur protocole propriétaire." />
         <MatRow ui={ui} status="bientot" icon="👆" title="Gestes personnalisés" desc="Remapper les touches du casque nécessite le protocole du fabricant." />
       </Card>
@@ -1146,37 +1146,12 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
         </View>
       </Section>
 
-      <Section ui={ui} icon="🔗" title="Comptes & musique" sub="Connectez vos services">
-        {ACCOUNTS.map((acc) => {
-          const on = S.accounts.includes(acc.id);
-          return (
-            <View key={acc.id} style={[st.rowBetween, { marginBottom: 8 }]}>
-              <View style={{ flex: 1, paddingRight: 10 }}>
-                <Text style={{ fontSize: 14, color: ui.g.txt }}>{acc.name}</Text>
-                <Text style={{ fontSize: 11, color: ui.g.sub }}>{acc.desc}</Text>
-              </View>
-              <Chip ui={ui} active={on}
-                onPress={() => set({ accounts: on ? S.accounts.filter((x) => x !== acc.id) : [...S.accounts, acc.id] })}>
-                {on ? 'Connecté ✓' : 'Connecter'}
-              </Chip>
-            </View>
-          );
-        })}
-        <Text style={{ fontSize: 10, color: ui.g.sub, lineHeight: 14 }}>
-          Streaming (Spotify, Deezer, YouTube Music) — Bientôt. Pour l'instant, seuls tes fichiers locaux (MP3, FLAC) sont pris en charge, et c'est déjà réel.
+      <Section ui={ui} icon="🔗" title="Comptes & streaming" sub="Sans faux boutons : rien de simulé">
+        <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18 }}>
+          Le streaming (Spotify, Deezer, YouTube Music) n'est pas disponible pour l'instant — aucun compte à connecter, donc aucun bouton de connexion affiché. Tes fichiers locaux (MP3, FLAC), eux, sont déjà pris en charge et réels.
         </Text>
       </Section>
 
-      <Section ui={ui} icon="⚙" title="Automatisations — Bientôt" sub="Des règles qui travailleront pour vous (moteur en préparation)">
-        {S.automations.map((r, i) => (
-          <ToggleRow key={r.id} ui={ui} label={r.name} desc={r.desc} value={r.on}
-            onChange={(v) => {
-              const a = [...S.automations];
-              a[i] = { ...r, on: v };
-              set({ automations: a });
-            }} />
-        ))}
-      </Section>
 
       <Section ui={ui} icon="🗑" title="Données" sub="Vie privée : tout est stocké sur le téléphone, aucune télémétrie">
         <ToggleRow ui={ui} label="Pochettes automatiques (Internet)" desc="Quand un morceau joue, son nom est envoyé à iTunes pour trouver la pochette. Désactivé par défaut — la recherche reste possible à la main dans le lecteur."
@@ -1192,11 +1167,17 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
           <Text style={{ fontSize: 11, color: ui.g.sub, lineHeight: 17 }}>Fichier JSON Déclic : limites d'écoute, touches, réglages son/couleurs et la LISTE de tes morceaux. ⚠️ Les fichiers audio ne sont pas copiés (seulement leurs chemins locaux) : sur un nouveau téléphone, réimporte tes MP3 d'abord, puis la sauvegarde. Ton PIN n'est jamais exporté.</Text>
         </View>
         <TouchableOpacity onPress={() => openTab && openTab('touches')} style={[st.dashedBtn, { borderColor: ui.g.chip, marginBottom: 8 }]}>
-          <Text style={{ fontSize: 13, color: ui.g.txt }}>🎛 Gestes & touches — Bientôt</Text>
+          <Text style={{ fontSize: 13, color: ui.g.txt }}>🎛 Gestes & touches — configurer</Text>
         </TouchableOpacity>
         <TouchableOpacity onPress={onReset} style={[st.dashedBtn, { borderColor: '#e06666' }]}>
           <Text style={{ fontSize: 13, color: '#e06666' }}>Réinitialiser l'application</Text>
         </TouchableOpacity>
+      </Section>
+
+      <Section ui={ui} icon="🗺" title="À venir" sub="Le plan, en toute transparence — rien de simulé">
+        <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18 }}>
+          1. Protocole du casque (ANC, modes, gestes) — en cours : le Diagnostic BLE est sa matière première{'\n'}2. Automatisations (règles d'écoute) — après le protocole{'\n'}3. Streaming (Spotify, Deezer) — plus tard{'\n'}4. Tags FLAC Vorbis — plus tard
+        </Text>
       </Section>
 
     </View>

@@ -1,6 +1,6 @@
 {
   "name": "casque-control",
-  "version": "0.7.5",
+  "version": "0.7.6",
   "main": "node_modules/expo/AppEntry.js",
   "private": true,
   "scripts": {
