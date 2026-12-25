@@ -252,7 +252,30 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
   }
   assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
 });
-T('app.json : version 0.7.11', () => { assert.strictEqual(appJson.expo.version, '0.7.11'); });
+T('app.json : version 0.7.12', () => { assert.strictEqual(appJson.expo.version, '0.7.12'); });
+T('CRITIQUE (bug 0.7.9-0.7.11) : tout module requis existe dans package.json/node_modules', () => {
+  // Si un require vise un paquet absent, Metro abandonne la dependance dans la table du
+  // bundle en gardant les indices du code : TOUTES les resolutions suivantes sont decalees
+  // d un cran et l app plante AU DEMARRAGE sans ErrorBoundary (crash avant tout rendu).
+  const pkg = JSON.parse(require('fs').readFileSync('package.json', 'utf8'));
+  const deps = pkg.dependencies || {};
+  const fs = require('fs');
+  const names = new Set();
+  const reReq = /require\(['"]([^'"./][^'"]*)['"]\)/g;
+  const reImp = /import\s[^;]*?from\s*['"]([^'"./][^'"]*)['"]/g;
+  let m;
+  while ((m = reReq.exec(appSrc))) names.add(m[1]);
+  while ((m = reImp.exec(appSrc))) names.add(m[1]);
+  const missing = [];
+  for (const raw of names) {
+    // scoped : @org/pkg ; sinon premier segment du chemin
+    const name = raw.startsWith('@') ? raw.split('/').slice(0, 2).join('/') : raw.split('/')[0];
+    if (!deps[name]) missing.push(name + ' (absent de package.json.dependencies)');
+    else if (!fs.existsSync('node_modules/' + name)) missing.push(name + ' (non installe)');
+  }
+  assert.strictEqual(missing.length, 0, 'modules requis introuvables : ' + missing.join(', '));
+  assert.ok(names.has('expo-av'), 'expo-av doit rester reference (sons de clic)');
+});
 T('Démarrage blindé : expo-av lazy + setup différé et protégé', () => {
   // Le require('expo-av') ne doit exister QUE dans buildClick (lazy), pas au chargement du module.
   const top = appSrc.slice(0, appSrc.indexOf('async function buildClick'));
