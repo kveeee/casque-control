@@ -252,7 +252,7 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
   }
   assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
 });
-T('app.json : version 0.7.9', () => { assert.strictEqual(appJson.expo.version, '0.7.9'); });
+T('app.json : version 0.7.10', () => { assert.strictEqual(appJson.expo.version, '0.7.10'); });
 T('CRITIQUE : pas de code mort apres le return du chien de garde (bug 0.7.3-0.7.8)', () => {
   assert.ok(!/clearTimeout\(watchdog\);[\s\S]{0,10}if \(TrackPlayer\)/.test(appSrc),
     'code mort : if (TrackPlayer) apres le return = setupPlayer jamais execute');

@@ -1399,16 +1399,17 @@ function AppComponent() {
     click();
     setTab(prev || 'accueil');
   }, []);
-  // Transition directionnelle : l'écran glisse depuis la gauche/droite + fondu (Material 3).
+  // Transition « paquet de cartes » : l'écran arrive D'EN HAUT et se pose sur la pile
+  // (avant) ou remonte du bas de la pile (retour), avec fondu. Material 3.
   const tabFade = useRef(new Animated.Value(1)).current;
   const tabSlide = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     const dir = tabDirRef.current || 1;
     tabFade.setValue(0);
-    tabSlide.setValue(28 * dir);
+    tabSlide.setValue(dir === -1 ? 80 : -80);
     const anim = Animated.parallel([
-      Animated.timing(tabFade, { toValue: 1, duration: 220, useNativeDriver: true }),
-      Animated.timing(tabSlide, { toValue: 0, duration: 220, useNativeDriver: true }),
+      Animated.timing(tabFade, { toValue: 1, duration: 240, useNativeDriver: true }),
+      Animated.timing(tabSlide, { toValue: 0, duration: 240, useNativeDriver: true }),
     ]);
     anim.start();
     return () => { try { anim.stop(); } catch (e) {} };
