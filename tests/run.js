@@ -254,8 +254,10 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
 });
 T('app.json : version 0.7.11', () => { assert.strictEqual(appJson.expo.version, '0.7.11'); });
 T('Démarrage blindé : expo-av lazy + setup différé et protégé', () => {
-  const top = appSrc.slice(0, appSrc.indexOf('function AppComponent'));
+  // Le require('expo-av') ne doit exister QUE dans buildClick (lazy), pas au chargement du module.
+  const top = appSrc.slice(0, appSrc.indexOf('async function buildClick'));
   assert.ok(!top.includes("require('expo-av')"), 'expo-av chargé au démarrage (interdit)');
+  assert.ok(appSrc.includes("ExpoAV = require('expo-av')"), 'chargement lazy expo-av absent');
   const iSetup = appSrc.indexOf('TrackPlayer.setupPlayer()');
   const seg = appSrc.slice(appSrc.lastIndexOf('Initialisation du moteur audio', iSetup), iSetup + 400);
   assert.ok(seg.includes('try {'), 'setupPlayer non protégé par try');
