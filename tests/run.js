@@ -471,6 +471,8 @@ T('Batterie du casque : module natif + affichage', () => {
   const kt = fs.readFileSync('modules/casque-audio/android/src/main/java/expo/modules/casqueaudio/CasqueAudioModule.kt', 'utf8');
   assert.ok(kt.includes('batteryLevels'), 'Function batteryLevels absente du Kotlin');
   assert.ok(kt.includes('getBatteryLevel'), 'getBatteryLevel absent du Kotlin');
+  assert.ok(!/dev\.getBatteryLevel\(\)/.test(kt), 'APPEL DIRECT dev.getBatteryLevel() interdit : API cachee, ne compile pas (CI run 51978612365) -> reflexion obligatoire');
+  assert.ok(kt.includes('getMethod("getBatteryLevel")'), 'getBatteryLevel doit passer par reflexion (API non publique dans le SDK de compilation)');
   assert.ok(appSrc.includes('batteryLevels'), 'JS ne lit pas batteryLevels');
   assert.ok(appSrc.includes('battery={batt}'), 'battery non transmise à AppareilScreen');
   assert.ok(appSrc.includes('\U0001f50b ') || appSrc.includes('🔋 '), 'affichage batterie absent dans la liste');

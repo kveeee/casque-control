@@ -112,8 +112,13 @@ class CasqueAudioModule : Module() {
       for (dev in bonded) {
         try {
           val name = try { dev.name } catch (e: SecurityException) { null } ?: dev.address
+          // NOTE : getBatteryLevel() n'est PAS dans le SDK public de compilation
+          // (API cachee, cf. echec CI run 51978612365 "Unresolved reference") -> reflexion
           val lvl: Int = if (android.os.Build.VERSION.SDK_INT >= 29) {
-            try { dev.getBatteryLevel() } catch (e: SecurityException) { -1 }
+            try {
+              val m = dev.javaClass.getMethod("getBatteryLevel")
+              (m.invoke(dev) as? Int) ?: -1
+            } catch (e: Exception) { -1 }
           } else -1
           if (lvl in 0..100) out[name] = lvl
         } catch (e: Exception) { /* un appareil illisible ne bloque pas les autres */ }
