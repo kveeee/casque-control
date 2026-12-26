@@ -481,7 +481,7 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
   );
 }
 
-function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, onBack, openTab }) {
+function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, onBack, openTab, onUnlockEq }) {
   const applyPreset = (name) => {
     set({ preset: name, eq: [...PRESETS[name]] });
     if (applyEq) setTimeout(applyEq, 80);
@@ -503,6 +503,18 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, o
             {S.preset}{eqLocked ? ' 🔒' : ''}{eqInfo ? ' · actif' : eqStatus === 'indisponible' ? ' · indisponible' : ''}
           </Text>
         </View>
+        {/* 0.7.21 (retour : « tout est fixé, pas réglable ») : si le verrou EQ est actif, on le
+            dit ICI et on propose le déverrouillage direct — l'écran ne peut plus paraître gelé
+            sans explication. */}
+        {eqLocked ? (
+          <View style={{ backgroundColor: '#3a2b10', borderRadius: 12, padding: 12, marginVertical: 10 }}>
+            <Text style={{ fontSize: 13, fontWeight: '700', color: '#ffd27d', marginBottom: 4 }}>🔒 Égaliseur verrouillé</Text>
+            <Text style={{ fontSize: 11, color: '#ffe6bd', marginBottom: 8 }}>C'est pour ça que tout est figé ici (barres grisées, presets refusés). Le verrou se trouve dans Réglages → Protection auditive.</Text>
+            <TouchableOpacity onPress={onUnlockEq} style={{ backgroundColor: '#8a5a12', borderRadius: 10, paddingVertical: 9, alignItems: 'center' }}>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: '#fff' }}>Déverrouiller maintenant</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
         <View style={[st.chipWrap, { marginVertical: 10 }]}>
           {Object.keys(PRESETS).map((p) => (
             <Chip key={p} ui={ui} active={S.preset === p} onPress={() => (eqLocked ? Alert.alert('Verrouillé', "L'égaliseur est verrouillé (Réglages → Protection auditive).") : applyPreset(p))}>
@@ -513,7 +525,7 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, o
         <ToggleRow ui={ui} label="Activer l'égaliseur" desc="S'applique au son lu par Déclic (moteur audio natif)"
           value={S.eqOn} onChange={(v) => set({ eqOn: v })} />
         {eqStatus === 'indisponible' ? (
-          <Text style={{ fontSize: 11, color: ui.g.sub, lineHeight: 16, marginTop: 6 }}>L’égaliseur agit sur le téléphone (moteur audio de Déclic), pas sur le casque — tu as raison. Il n’a pas pu s’activer ici. Détail technique : {eqErr || 'moteur audio non accessible'}. Le son reste lu normalement.</Text>
+          <Text style={{ fontSize: 11, color: ui.g.sub, lineHeight: 16, marginTop: 6 }}>L’égaliseur n’a pas pu s’activer ici {eqErr && /initial|not ready|not a function|pas de réponse/i.test(eqErr) ? '— le lecteur audio n’était pas encore prêt : LANCE UNE LECTURE, puis bouge une barre, il s’activera. ' : ''}Il agit sur le son lu par Déclic (téléphone), pas sur le casque. Le son reste lu normalement.</Text>
         ) : null}
         {EQ_BANDS.map((band, i) => (
           <View key={band} style={{ marginBottom: 10 }}>
@@ -1172,7 +1184,7 @@ function TouchesScreen({ ui, S, set, requirePin, onBack, openTab }) {
 // Mis à jour À CHAQUE version — rien de simulé : 'fait' = testé en CI, 'partiel' = marche avec limites, 'a-venir' = bloqué/prévu.
 const FEAT_STATUS = [
   ['Démarrage sur Accueil', 'fait', '0.7.20 : l\'app s\'ouvre sur Accueil et rouvre la dernière page visitée'],
-  ['Diagnostic BLE (services du casque)', 'partiel', '0.7.20 : 3 leviers testés d’après la veille MIUI — scan SANS neverForLocation (ce drapeau filtre des annonces BLE sur Xiaomi), double connexion directe (autoConnect puis directe), batterie « Aucune restriction » dans la checklist. Si la connexion réussit, on lit les services = réglages fabricant débloqués'],
+  ['Diagnostic BLE (services du casque)', 'partiel', '0.7.21 : 4 leviers + tentatives BORNÉES (12 s / 10 s), scan LOW_LATENCY (le défaut ble-plx = LOW_POWER, bridé par MIUI), annulation propre avant retry, détection du service Position avec VERDICT (cause n°1 des scans vides) et rapport partageable même en interruption (veille MIUI) — scan SANS neverForLocation (ce drapeau filtre des annonces BLE sur Xiaomi), double connexion directe (autoConnect puis directe), batterie « Aucune restriction » dans la checklist. Si la connexion réussit, on lit les services = réglages fabricant débloqués'],
   ['Permissions BLE, Xiaomi inclus', 'fait', '0.7.7 : Localisation fine demandée aussi (sinon MIUI bloque le scan)'],
   ['Lecteur local (import, lecture, ±5 s)', 'fait', 'Boutons ±5 s dans le lecteur + barre de progression tactile ; erreurs de lecture affichées'],
   ['Pochettes (galerie + Internet)', 'fait', '0.7.18 : recherche Internet ACTIVÉE par défaut (le nom du morceau va à iTunes) + message visible quand rien n’est trouvé'],
@@ -1652,9 +1664,31 @@ function AppComponent() {
     // checking permissions and starting a scan to avoid silent failures ») :
     // pause de 800 ms entre l'octroi des permissions et le lancement du scan.
     await new Promise((r) => setTimeout(r, 800));
+    // 0.7.21 (veille AOSP : "If the user disables location scanning... the app won't receive
+    // any BLE scanning results") : on DETECTE l'etat du service Position au lieu de le lister
+    // dans une checklist - le diagnostic affiche alors un VERDICT, pas une liste generique.
+    let locOff = false;
+    try {
+      if (CasqueAudio && CasqueAudio.isLocationEnabled) locOff = (await CasqueAudio.isLocationEnabled()) === false;
+    } catch (e) {}
+    const locVerdict = locOff
+      ? '⚠️ CAUSE TROUVÉE : le SERVICE Position du téléphone est DÉSACTIVÉ - Android bloque alors 100 % des résultats de scan BLE, même avec toutes les autorisations. Active « Position » dans les réglages rapides et relance le diagnostic.\n'
+      : '';
     // 0.7.16 : le diagnostic ne peut JAMAIS rester bloqué sans réponse — garde-fou 30 s.
+    // 0.7.21 : a l'interruption, le RESULTAT reste partageable (avant : report null = pas de
+    // bouton Partager = « cça ne ramène rien » pour l'utilisateur) + on arrete le scan.
+    let triedAddress = null; // 0.7.21 : adresse de la connexion pendante (annulable au hardStop)
     const hardStop = setTimeout(() => {
-      setBleDiag((s) => (s.busy ? { ...s, busy: false, log: (s.log || '') + '\n\n⏱ Interrompu après 30 s sans réponse — signale cette phrase à ton assistant.' } : s));
+      try { if (bleManagerRef.current) bleManagerRef.current.stopDeviceScan(); } catch (e) {}
+      // 0.7.21 (veille ble-plx) : une connexion pendante non annulee laisse l'appareil en limbo.
+      try { if (triedAddress && bleManagerRef.current) bleManagerRef.current.cancelDeviceConnection(triedAddress).catch(() => {}); } catch (e) {}
+      setBleDiag((s) => {
+        if (!s.busy) return s;
+        const rep = 'Diagnostic BLE D\u00e9clic \u2014 INTERROMPU (30 s)\nHeure : ' + new Date().toISOString()
+          + (locOff ? '\nCAUSE PROBABLE : service Position du t\u00e9l\u00e9phone D\u00c9SACTIV\u00c9 (bloque 100 % des scans BLE).' : '')
+          + '\nCasque attendu : ' + (deviceName || '?') + '\nJournal : ' + (s.log || '');
+        return { ...s, busy: false, report: rep, log: (s.log || '') + '\n\n\u23f1 Interrompu apr\u00e8s 30 s sans r\u00e9ponse \u2014 partage le r\u00e9sultat ci-dessous.' };
+      });
     }, 30000);
     if (!bleManagerRef.current) bleManagerRef.current = new BleManagerClass();
     const mgr = bleManagerRef.current;
@@ -1675,6 +1709,11 @@ function AppComponent() {
       // 0.7.18 CONTORNEMENT DU SCAN (retour utilisateur : le scan ne voit RIEN sur son Xiaomi) :
       // si le scan échoue, on se connecte DIRECTEMENT à un appareil déjà APPAIRÉ par son adresse
       // MAC — pas de scan, pas de Localisation, rien à accorder à MIUI.
+      // 0.7.21 : avecTimeout partage (post-scan + direct) - chaque appel reseau BLE est BORNE.
+      const withTimeout = (p, ms, tag) => Promise.race([
+        p,
+        new Promise((_, rej) => setTimeout(() => rej(new Error(tag + ' : pas de r\u00e9ponse en ' + Math.round(ms / 1000) + ' s')), ms)),
+      ]);
       const tryDirectConnect = async () => {
         try {
           if (!CasqueAudio || !CasqueAudio.bondedBluetooth) return null;
@@ -1687,23 +1726,31 @@ function AppComponent() {
           }) || bonded[0];
           if (!cand || !cand.address) return null;
           setBleDiag((s) => ({ ...s, log: 'Scan sans résultat — tentative de connexion DIRECTE à « ' + (cand.name || '?') + ' » (déjà appairé, sans scan)…' }));
-          // 0.7.20 (veille doc ble-plx) : autoConnect:true = l'OS attend que le casque émette
-          // à nouveau, sans timeout (fragile si le casque streame en audio classique et
-          // n'émet pas de trames BLE). On tente donc les DEUX modes.
+          // 0.7.20+0.7.21 (veille doc ble-plx) : autoConnect:true attend que le casque émette
+          // à nouveau, SANS TIMEOUT (l'appel peut pendre indéfiniment si le casque streame en
+          // audio classique). 0.7.21 : chaque tentative est BORNÉE, et l'étape est affichée.
+          triedAddress = cand.address;
           try {
-            const dev = await mgr.connectToDevice(cand.address, { autoConnect: true });
-            return { dev, how: 'connexion directe à l’appairé (autoConnect)' };
+            const dev = await withTimeout(mgr.connectToDevice(cand.address, { autoConnect: true }), 12000, 'autoConnect');
+            return { dev, how: 'connexion directe \u00e0 l\u2019appair\u00e9 (autoConnect)' };
           } catch (e1) {
-            const dev2 = await mgr.connectToDevice(cand.address, { autoConnect: false });
-            return { dev: dev2, how: 'connexion directe à l’appairé (directe)' };
+            // 0.7.21 (veille ble-plx #271 / #1288) : une tentative pendante jamais annulee
+            // fait echouer la suivante (DeviceAlreadyConnected / GATT en limbo) -> on ANNULE
+            // proprement AVANT de retenter en mode direct.
+            try { await withTimeout(mgr.cancelDeviceConnection(cand.address), 3000, 'annulation').catch(() => {}); } catch (e) {}
+            setBleDiag((s) => ({ ...s, log: (s.log || '') + '\n1\u02b3ᵉ tentative sans succ\u00e8s (' + String((e1 && e1.message) || e1).slice(0, 70) + ') \u2014 2\u1d49 mode (direct)\u2026' }));
+            const dev2 = await withTimeout(mgr.connectToDevice(cand.address, { autoConnect: false }), 10000, 'connexion directe');
+            return { dev: dev2, how: 'connexion directe \u00e0 l\u2019appair\u00e9 (directe)' };
           }
         } catch (e) { return null; }
       };
       let found = null; let fromScan = false;
       try {
         found = await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => { try { mgr.stopDeviceScan(); } catch (e) {} reject(new Error('Casque introuvable en BLE (recherche : oraimo / openloop / ' + (deviceName || '?') + '). Appareils BLE vus autour de toi : ' + ([...seen.keys()].slice(0, 12).join(', ') || 'AUCUN — checklist MIUI : 1) Localisation du téléphone ACTIVE (avec « Localisation précise » sur Android 12+), 2) Batterie → Déclic → « Aucune restriction » (Infos app → Batterie — MIUI bride les scans dès son niveau par défaut), 3) Bluetooth coupé/recoupé, 4) casque en mode appairage. Déclic tente ensuite une CONNEXION DIRECTE aux appareils déjà appairés.'))); }, 15000);
-          mgr.startDeviceScan(null, null, (err, d) => {
+          const timer = setTimeout(() => { try { mgr.stopDeviceScan(); } catch (e) {} reject(new Error((locVerdict ? locVerdict + '\n' : '') + 'Casque introuvable en BLE (recherche : oraimo / openloop / ' + (deviceName || '?') + '). Appareils BLE vus autour de toi : ' + ([...seen.keys()].slice(0, 12).join(', ') || 'AUCUN — checklist MIUI : 1) POSITION (le service de localisation) ACTIVÉE dans les réglages rapides — sans ce SERVICE, Android filtre 100 % des résultats de scan BLE même avec toutes les autorisations, 2) Localisation autorisée pour Déclic avec « Localisation précise » (Android 12+), 3) Batterie → Déclic → « Aucune restriction » (Infos app → Batterie — MIUI bride les scans dès son niveau par défaut), 4) Bluetooth coupé/recoupé, 5) casque en mode appairage. Déclic tente ensuite une CONNEXION DIRECTE aux appareils déjà appairés.'))); }, 15000);
+          // 0.7.21 (veille : ble-plx Android = ScanSettings.LOW_POWER par defaut, le mode
+          // que MIUI bride en priorite) -> scanMode 2 = LOW_LATENCY pour la fenetre de 15 s.
+          mgr.startDeviceScan(null, { scanMode: 2 }, (err, d) => {
             if (err) { clearTimeout(timer); try { mgr.stopDeviceScan(); } catch (e) {} reject(err); return; }
             if (d && (d.name || d.localName)) {
               seen.set(d.name || d.localName, true);
@@ -1726,7 +1773,9 @@ function AppComponent() {
         found = direct.dev;
       }
       setBleDiag((s) => ({ ...s, log: 'Connexion à ' + (found.name || 'casque') + '… ' + (fromScan ? '(trouvé par le scan BLE)' : '(connexion DIRECTE à l’appairé — scan contourné)') }));
-      const dev = fromScan ? await found.connect() : found;
+      // 0.7.21 : la connexion post-scan est BORNÉE elle aussi (10 s) - un connect() qui
+      // pend jusqu'au hardStop 30 s faisait perdre 20 s de diagnostic inutilement.
+      const dev = fromScan ? await withTimeout(found.connect(), 10000, 'connexion (post-scan)') : found;
       await dev.discoverAllServicesAndCharacteristics();
       setBleDiag((s) => ({ ...s, log: 'Lecture des services\u2026' }));
       const svcs = await dev.services();
@@ -2343,7 +2392,7 @@ function AppComponent() {
   const screens = {
     accueil: <AccueilScreen ui={ui} S={S} connected={connected} deviceName={deviceName} openTab={openTab} play={play} />,
     appareil: <AppareilScreen ui={ui} connected={connected} deviceName={deviceName} outputs={outputs} refresh={refreshCasque} busy={casqueBusy} openTab={openTab} bleDiag={bleDiag} runBleDiag={runBleDiag} battery={batt} />,
-    audio: <AudioScreen ui={ui} S={S} set={set} eqLocked={S.limits.eqLocked} eqInfo={eqInfo} applyEq={applyEq} eqStatus={eqStatus} eqErr={eqErr} onBack={goBackTab} openTab={openTab} />,
+    audio: <AudioScreen ui={ui} S={S} set={set} eqLocked={S.limits.eqLocked} eqInfo={eqInfo} applyEq={applyEq} eqStatus={eqStatus} eqErr={eqErr} onBack={goBackTab} openTab={openTab} onUnlockEq={() => requirePin(() => set((prev) => ({ ...prev, limits: { ...prev.limits, eqLocked: false } })))} />,
     musique: <MusiqueScreen ui={ui} S={S} set={set} player={player} setPlayer={setPlayer} play={play} togglePlay={togglePlay} nextTrack={nextTrack} prevTrack={prevTrack} seekBy={seekBy} seekTo={seekTo} openPlayer={openPlayer} queueAdd={queueAdd} onOpenAudio={() => openTab('audio')} />,
     touches: <TouchesScreen ui={ui} S={S} set={set} requirePin={requirePin} onBack={goBackTab} openTab={openTab} />,
     reglages: <ReglagesScreen ui={ui} S={S} set={set} requirePin={requirePin} onReset={resetAll} openTab={openTab} />,

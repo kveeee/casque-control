@@ -252,7 +252,7 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
   }
   assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
 });
-T('app.json : version 0.7.20', () => { assert.strictEqual(appJson.expo.version, '0.7.20'); });
+T('app.json : version 0.7.21', () => { assert.strictEqual(appJson.expo.version, '0.7.21'); });
 T('0.7.16 : animation plus vive (150 ms, glissement 56)', () => {
   assert.ok(appSrc.includes('duration: 150'), 'durée non réduite (les slides étaient lents)');
   assert.ok(!appSrc.includes('duration: 240'), 'ancienne durée 240 encore présente');
@@ -612,6 +612,102 @@ T('Épuration APK : correctifs de ligne retirés, premières de ligne + tournant
   for (const v of ['0.3.0', '0.4.0', '0.5.0', '0.6.0', '0.7.13', '0.7.14', '0.7.15', '0.7.16', '0.7.17', '0.7.18']) {
     assert.ok(fs.existsSync('apk/Declic-' + v + '.apk'), 'APK de ligne/tournant supprimée par erreur : ' + v);
   }
+});
+
+console.log('== 0.7.21 : EQ jamais fige sans explication + BLE borne + icone verrouillee ==');
+
+// Decodage PNG minimal (8-bit RGBA non-entrelace) pour verifier l'icone en CI.
+function decodePng(path) {
+  const buf = fs.readFileSync(path);
+  assert.ok(buf.readUInt32BE(12) === 0x49484452, 'IHDR absent : ' + path);
+  const w = buf.readUInt32BE(16), h = buf.readUInt32BE(20);
+  const bitDepth = buf[24], colorType = buf[25];
+  assert.ok(w === 1024 && h === 1024, 'canevas 1024x1024 attendu : ' + path);
+  assert.ok(bitDepth === 8 && colorType === 6, 'RGBA 8-bit attendu : ' + path);
+  let pos = 8; const idat = [];
+  while (pos < buf.length) {
+    const len = buf.readUInt32BE(pos); const type = buf.toString('ascii', pos + 4, pos + 8);
+    if (type === 'IDAT') idat.push(buf.subarray(pos + 8, pos + 8 + len));
+    pos += 12 + len;
+  }
+  const raw = require('zlib').inflateSync(Buffer.concat(idat));
+  const stride = w * 4;
+  const out = Buffer.alloc(h * stride);
+  let p = 0;
+  for (let y = 0; y < h; y++) {
+    const filter = raw[p++];
+    const row = raw.subarray(p, p + stride); p += stride;
+    const prev = y > 0 ? out.subarray((y - 1) * stride, y * stride) : null;
+    const cur = out.subarray(y * stride, (y + 1) * stride);
+    for (let x = 0; x < stride; x++) {
+      const a = x >= 4 ? cur[x - 4] : 0; const b = prev ? prev[x] : 0;
+      const c = x >= 4 && prev ? prev[x - 4] : 0;
+      let v = row[x];
+      if (filter === 1) v = (v + a) & 255;
+      else if (filter === 2) v = (v + b) & 255;
+      else if (filter === 3) v = (v + ((a + b) >> 1)) & 255;
+      else if (filter === 4) {
+        const pa = Math.abs(b - c), pb = Math.abs(a - c), pc = Math.abs(a + b - 2 * c);
+        v = (v + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
+      }
+      cur[x] = v;
+    }
+  }
+  return { w, h, data: out };
+}
+function logoStats(png) {
+  let x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1;
+  for (let y = 0; y < png.h; y += 2) for (let x = 0; x < png.w; x += 2) {
+    const o = (y * png.w + x) * 4;
+    const r = png.data[o], g = png.data[o + 1], b = png.data[o + 2], a = png.data[o + 3];
+    if (a > 60 && r > 140 && r > g + 50 && r > b + 50) {
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+  }
+  return { x0, x1, y0, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, size: Math.max(x1 - x0, y1 - y0) };
+}
+
+T('Icône adaptive : fond TRANSPARENT, logo centré et proportionné (zone sûre Android)', () => {
+  const png = decodePng('adaptive-icon.png');
+  const cornerA = png.data[3];
+  assert.strictEqual(cornerA, 0, 'le fond de adaptive-icon.png doit être TRANSPARENT (sinon le masque Android rogne un carré plein = icône grossière)');
+  const st = logoStats(png);
+  assert.ok(Math.abs(st.cx - 512) <= 8 && Math.abs(st.cy - 512) <= 8, 'logo PAS centré : centre (' + st.cx + ',' + st.cy + ') au lieu de (512,512)');
+  const frac = st.size / 1024;
+  assert.ok(frac >= 0.55 && frac <= 0.75, 'logo hors proportion (zone sûre) : ' + Math.round(frac * 100) + '%');
+});
+
+T('Icône classique : logo centré, ni trop gros ni collé aux bords', () => {
+  const png = decodePng('icon.png');
+  const st = logoStats(png);
+  assert.ok(Math.abs(st.cx - 512) <= 8 && Math.abs(st.cy - 512) <= 8, 'logo PAS centré : (' + st.cx + ',' + st.cy + ')');
+  const frac = st.size / 1024;
+  assert.ok(frac >= 0.60 && frac <= 0.75, 'logo trop gros ou trop petit : ' + Math.round(frac * 100) + '% (l\'ancien faisait 82%)');
+});
+
+T('Son : un EQ verrouillé est TOUJOURS expliqué et déverrouillable sur place', () => {
+  assert.ok(appSrc.includes('Égaliseur verrouillé'), 'bannière verrou absente (l\'écran paraît gelé sans explication)');
+  assert.ok(appSrc.includes('Déverrouiller maintenant'), 'bouton de déverrouillage direct absent');
+  assert.ok(appSrc.includes('onUnlockEq'), 'prop onUnlockEq non branchée sur AudioScreen');
+  assert.ok(appSrc.includes('LANCE UNE LECTURE'), 'conseil « lance une lecture » absent quand le lecteur n\'est pas prêt');
+});
+
+T('BLE : tentatives BORNÉES + rapport partageable même en interruption', () => {
+  assert.ok(appSrc.includes('withTimeout'), 'les connexions directes ne sont pas bornées (autoConnect peut pendre indéfiniment = « ça ne ramène rien »)');
+  assert.ok(appSrc.includes('12000') && appSrc.includes('10000'), 'timeouts 12 s / 10 s absents');
+  assert.ok(appSrc.includes('INTERROMPU (30 s)'), 'le garde-fou 30 s ne produit pas de rapport partageable');
+  assert.ok(/service de localisation\) ACTIVÉE/.test(appSrc), 'le SERVICE de localisation (Position) manque dans la checklist (Android filtre 100 % des scans sans lui)');
+});
+
+T('BLE 0.7.21 : scan LOW_LATENCY + annulation avant retry + détection du service Position', () => {
+  assert.ok(appSrc.includes("startDeviceScan(null, { scanMode: 2 }"), 'scan sans scanMode 2 = LOW_POWER par défaut dans ble-plx Android (le mode que MIUI bride)');
+  assert.ok(appSrc.includes('cancelDeviceConnection'), 'connexion pendante jamais annulée avant la 2e tentative (ble-plx #271 : DeviceAlreadyConnected / limbo)');
+  assert.ok(appSrc.includes('isLocationEnabled'), 'service Position non détecté (AOSP : localisation coupée = 0 résultat de scan, il faut un VERDICT pas une checklist)');
+  assert.ok(appSrc.includes('CAUSE TROUVÉE'), 'verdict « CAUSE TROUVÉE » absent du diagnostic');
+  const kt = fs.readFileSync('modules/casque-audio/android/src/main/java/expo/modules/casqueaudio/CasqueAudioModule.kt', 'utf8');
+  assert.ok(kt.includes('isLocationEnabled'), 'isLocationEnabled absent du module natif (la détection doit être côté Kotlin)');
+  assert.ok(kt.includes('lm.isLocationEnabled'), 'lecture de LocationManager.isLocationEnabled absente');
+  assert.ok(/connexion \(post-scan\)/.test(appSrc), 'la connexion post-scan (found.connect()) est illimitée');
 });
 
 console.log(process.exitCode ? '\nECHEC : tests en echec' : '\nSUCCES : ' + passed + ' tests');

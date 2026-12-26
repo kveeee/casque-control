@@ -50,6 +50,13 @@ class CasqueAudioModule : Module() {
     Function("bondedBluetooth") {
       return@Function bondedBluetooth()
     }
+
+    // 0.7.21 (veille AOSP : "si la localisation est desactivee, l'app ne recoit AUCUN
+    // resultat de scan BLE") : on DETECTE l'etat du service Position pour afficher un
+    // verdict explicite dans le diagnostic BLE au lieu d'une checklist generique.
+    Function("isLocationEnabled") {
+      return@Function isLocationEnabled()
+    }
   }
 
   private fun listOutputs(): List<Map<String, Any>> {
@@ -100,6 +107,18 @@ class CasqueAudioModule : Module() {
       }
     } catch (e: Exception) { /* adaptateur absent (Bluetooth off) -> liste vide */ }
     return out
+  }
+
+  private fun isLocationEnabled(): Boolean {
+    try {
+      val ctx = appContext.reactContext ?: return true
+      val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+        ?: return true
+      // API 28+ : interrupteur global du service Position (GPS + reseau).
+      if (android.os.Build.VERSION.SDK_INT >= 28) return lm.isLocationEnabled
+      return lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
+        lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+    } catch (e: Exception) { return true /* illisible : on ne bloque pas le diagnostic */ }
   }
 
   private fun batteryLevels(): Map<String, Any> {
