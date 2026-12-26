@@ -301,24 +301,38 @@ function deviceKind(o) {
   return 'Sortie système';
 }
 
-function MatRow({ ui, status, icon, title, desc }) {
+function MatRow({ ui, status, icon, title, desc, onOpen }) {
   const map = {
     appareil: { label: 'Sur l’appareil', color: ui.a.mid },
     bientot: { label: 'Bientôt', color: ui.g.chip },
     non: { label: 'Non compatible', color: '#c06060' },
   };
   const m = map[status] || map.bientot;
-  return (
+  // 0.7.17 : une ligne peut pointer vers l'écran CENTRALISÉ qui gère la fonction
+  // (modèle « liens de pages web » demandé par l'utilisateur) — plus de fantômes déconnectés.
+  const Body = (
     <View style={{ marginBottom: 10 }}>
       <View style={st.rowBetween}>
         <Text style={{ fontSize: 13, color: ui.g.txt }}>{icon} {title}</Text>
-        <View style={{ borderRadius: 9, paddingHorizontal: 8, paddingVertical: 3, backgroundColor: m.color }}>
-          <Text style={{ fontSize: 10, color: '#ffffff', fontWeight: '600' }}>{m.label}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <View style={{ borderRadius: 9, paddingHorizontal: 8, paddingVertical: 3, backgroundColor: m.color }}>
+            <Text style={{ fontSize: 10, color: '#ffffff', fontWeight: '600' }}>{m.label}</Text>
+          </View>
+          {onOpen ? <Text style={{ color: ui.a.text, fontSize: 17, marginLeft: 8 }}>{'\u203a'}</Text> : null}
         </View>
       </View>
       <Text style={{ fontSize: 11, color: ui.g.sub, lineHeight: 16, marginTop: 3 }}>{desc}</Text>
     </View>
   );
+  // 0.7.17 : si onOpen est fourni, la ligne entiere est cliquable et mene a l'ecran centralise
+  if (onOpen) {
+    return (
+      <TouchableOpacity onPress={onOpen} activeOpacity={0.85}>
+        {Body}
+      </TouchableOpacity>
+    );
+  }
+  return Body;
 }
 
 // En-tete de page commun : meme structure visuelle sur tous les onglets
@@ -442,9 +456,9 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
         <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 2 }}>Fonctions du casque — compatibilité</Text>
         <Text style={{ fontSize: 11, color: ui.g.sub, marginBottom: 10 }}>Chaque fonction est honnête : réelle, prévue, ou impossible sur ce modèle.</Text>
         <MatRow ui={ui} status="appareil" icon="🎮" title="Mode jeu" desc="Fonction native du casque (notice oraimo) : appuie 2 secondes sur le bouton tactile — sans app. Marche avec tout casque qui propose ce geste." />
-        <MatRow ui={ui} status="non" icon="🔇" title="ANC / Réduction de bruit" desc="L’OpenLoop est un casque ouvert (open-ear) : il n’a pas d’ANC à piloter. Sur un casque avec ANC, il faudra le protocole du fabricant (l'objectif de la phase protocole)." />
+        <MatRow ui={ui} status="non" icon="🔇" title="ANC / Réduction de bruit" onOpen={() => openTab && openTab('audio')} desc="L’OpenLoop est un casque ouvert (open-ear) : il n’a pas d’ANC à piloter. Le réglage ANC de l’app vit dans l’écran Son, pour un casque qui en a un." />
         <MatRow ui={ui} status="bientot" icon="🔋" title="Batterie du casque" desc="La plupart des casques ne la diffusent que via leur protocole propriétaire." />
-        <MatRow ui={ui} status="bientot" icon="👆" title="Gestes personnalisés" desc="Remapper les touches du casque nécessite le protocole du fabricant." />
+        <MatRow ui={ui} status="appareil" icon="👆" title="Gestes personnalisés" onOpen={() => openTab && openTab('touches')} desc="La page Touches de l’app gère les touches et raccourcis ; remapper les touches du casque lui-même demande le protocole du fabricant." />
       </Card>
 
       <Card ui={ui} style={{ marginBottom: 12 }}>
@@ -455,7 +469,7 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
   );
 }
 
-function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, onBack }) {
+function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, onBack, openTab }) {
   const applyPreset = (name) => {
     set({ preset: name, eq: [...PRESETS[name]] });
     if (applyEq) setTimeout(applyEq, 80);
@@ -549,6 +563,24 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, o
         <ToggleRow ui={ui} label="Mode transparence" desc="Entendre ce qui vous entoure"
           value={S.transparency}
           onChange={(v) => { set({ transparency: v }); if (v) set({ anc: false }); }} />
+      </Card>
+
+      {/* 0.7.17 : liens de pages web — tout point de l'app mene a l'ecran CENTRALISE */}
+      <Card ui={ui} style={{ marginBottom: 12 }}>
+        <Text style={{ fontSize: 13, fontWeight: '700', color: ui.g.txt, marginBottom: 8 }}>Aller plus loin</Text>
+        {[
+          { icon: '⌨️', title: 'Touches & raccourcis', desc: 'Gestes et macros des boutons', tab: 'touches' },
+          { icon: '🔊', title: 'Casque, sorties et diagnostic', desc: 'Appareils, Bluetooth, diagnostic BLE', tab: 'appareil' },
+        ].map((sec) => (
+          <TouchableOpacity key={sec.tab} onPress={() => openTab && openTab(sec.tab)}
+            style={[st.rowBetween, { paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ui.g.line, marginTop: 6 }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 13, fontWeight: '500', color: ui.g.txt }}>{sec.icon} {sec.title}</Text>
+              <Text style={{ fontSize: 11, color: ui.g.sub }}>{sec.desc}</Text>
+            </View>
+            <Text style={{ color: ui.a.text, fontSize: 18 }}>{'›'}</Text>
+          </TouchableOpacity>
+        ))}
       </Card>
     </View>
   );
@@ -903,7 +935,7 @@ function PlayerScreen({ ui, player, onClose, togglePlay, nextTrack, prevTrack, s
   );
 }
 
-function TouchesScreen({ ui, S, set, requirePin, onBack }) {
+function TouchesScreen({ ui, S, set, requirePin, onBack, openTab }) {
   const [draft, setDraft] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
   const [editIdx, setEditIdx] = useState(null);
@@ -930,6 +962,23 @@ function TouchesScreen({ ui, S, set, requirePin, onBack }) {
           <Text style={{ fontSize: 12, color: ui.g.sub }}>
             <Text style={{ color: ui.g.txt, fontWeight: '600' }}>Studio de programmation.</Text> Composez le geste, puis une séquence d'actions (macro) avec délais et répétitions.
           </Text>
+        </Card>
+
+        {/* 0.7.17 : lien vers l'ecran CENTRALISE du casque */}
+        <Card ui={ui} style={{ marginBottom: 12 }}>
+          {[
+            { icon: '📱', title: 'Casque, sorties et diagnostic', desc: 'Appareils, Bluetooth, diagnostic BLE', tab: 'appareil' },
+            { icon: '🔊', title: 'Son', desc: 'Volume, plafond, égaliseur et presets', tab: 'audio' },
+          ].map((sec) => (
+            <TouchableOpacity key={sec.tab} onPress={() => openTab && openTab(sec.tab)}
+              style={[st.rowBetween, { paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ui.g.line, marginTop: sec.tab === 'audio' ? 6 : 0 }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 13, fontWeight: '500', color: ui.g.txt }}>{sec.icon} {sec.title}</Text>
+                <Text style={{ fontSize: 11, color: ui.g.sub }}>{sec.desc}</Text>
+              </View>
+              <Text style={{ color: ui.a.text, fontSize: 18 }}>{'›'}</Text>
+            </TouchableOpacity>
+          ))}
         </Card>
         {S.bindings.map((b) => (
           <Card key={b.id} ui={ui} style={{ marginBottom: 8 }}>
@@ -2154,9 +2203,9 @@ function AppComponent() {
   const screens = {
     accueil: <AccueilScreen ui={ui} S={S} connected={connected} deviceName={deviceName} openTab={openTab} play={play} />,
     appareil: <AppareilScreen ui={ui} connected={connected} deviceName={deviceName} outputs={outputs} refresh={refreshCasque} busy={casqueBusy} openTab={openTab} bleDiag={bleDiag} runBleDiag={runBleDiag} />,
-    audio: <AudioScreen ui={ui} S={S} set={set} eqLocked={S.limits.eqLocked} eqInfo={eqInfo} applyEq={applyEq} eqStatus={eqStatus} eqErr={eqErr} onBack={goBackTab} />,
+    audio: <AudioScreen ui={ui} S={S} set={set} eqLocked={S.limits.eqLocked} eqInfo={eqInfo} applyEq={applyEq} eqStatus={eqStatus} eqErr={eqErr} onBack={goBackTab} openTab={openTab} />,
     musique: <MusiqueScreen ui={ui} S={S} set={set} player={player} setPlayer={setPlayer} play={play} togglePlay={togglePlay} nextTrack={nextTrack} prevTrack={prevTrack} seekBy={seekBy} seekTo={seekTo} openPlayer={openPlayer} queueAdd={queueAdd} onOpenAudio={() => openTab('audio')} />,
-    touches: <TouchesScreen ui={ui} S={S} set={set} requirePin={requirePin} onBack={goBackTab} />,
+    touches: <TouchesScreen ui={ui} S={S} set={set} requirePin={requirePin} onBack={goBackTab} openTab={openTab} />,
     reglages: <ReglagesScreen ui={ui} S={S} set={set} requirePin={requirePin} onReset={resetAll} openTab={openTab} />,
   };
 

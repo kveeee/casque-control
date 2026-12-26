@@ -252,7 +252,7 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
   }
   assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
 });
-T('app.json : version 0.7.16', () => { assert.strictEqual(appJson.expo.version, '0.7.16'); });
+T('app.json : version 0.7.17', () => { assert.strictEqual(appJson.expo.version, '0.7.17'); });
 T('0.7.16 : animation plus vive (150 ms, glissement 56)', () => {
   assert.ok(appSrc.includes('duration: 150'), 'durée non réduite (les slides étaient lents)');
   assert.ok(!appSrc.includes('duration: 240'), 'ancienne durée 240 encore présente');
@@ -399,6 +399,42 @@ T('Capteur de crash natif : plugin present et référence dans app.json', () => 
   assert.ok(plug.includes('setDefaultUncaughtExceptionHandler'), 'capteur Java absent du plugin');
   assert.ok(plug.includes('Toast'), 'Toast absent du plugin');
   assert.ok(JSON.stringify(appJson.expo.plugins).includes('withNativeCrashLog'), 'plugin non référence dans app.json');
+});
+
+console.log('== 0.7.17 : liens centralises (modele pages web) ==');
+T('MatRow : accepte onOpen et rend la ligne cliquable (chevron)', () => {
+  assert.ok(/function MatRow\(\{[^}]*onOpen/.test(appSrc), 'MatRow n accepte pas onOpen');
+  assert.ok(/if \(onOpen\) \{[\s\S]{0,200}TouchableOpacity[\s\S]{0,200}onPress=\{onOpen\}/.test(appSrc), 'MatRow ne rend pas la ligne cliquable si onOpen');
+  assert.ok(/return Body;/.test(appSrc), 'MatRow ne retourne pas Body (bug rendu vide)');
+});
+T('Appareil : ligne ANC renvoie vers l ecran Son centralise (plus de contradiction muette)', () => {
+  const anc = appSrc.split('\n').find((l) => l.includes('ANC / R\u00e9duction de bruit') && l.includes('MatRow'));
+  assert.ok(anc, 'ligne ANC absente');
+  assert.ok(anc.includes("openTab('audio')"), 'ANC ne pointe pas vers audio');
+  assert.ok(anc.includes("open-ear"), 'la desciption honnete open-ear doit rester');
+});
+T('Appareil : ligne Gestes renvoie vers la page Touches (plus de fantome)', () => {
+  const ges = appSrc.split('\n').find((l) => l.includes('Gestes personnalis\u00e9s') && l.includes('MatRow'));
+  assert.ok(ges, 'ligne Gestes absente');
+  assert.ok(ges.includes("openTab('touches')"), 'Gestes ne pointe pas vers touches');
+});
+T('Son : carte de liens vers Touches et Appareil + prop openTab', () => {
+  const iSig = appSrc.indexOf('function AudioScreen(');
+  const iSigEnd = appSrc.indexOf(') {', iSig);
+  assert.ok(appSrc.slice(iSig, iSigEnd).includes('openTab'), 'AudioScreen sans prop openTab');
+  const seg = appSrc.slice(iSig, appSrc.indexOf('function MusiqueScreen'));
+  assert.ok(seg.includes("tab: 'touches'") && seg.includes("tab: 'appareil'"), 'carte de liens absente de Son');
+});
+T('Touches : carte de liens vers Appareil et Son + prop openTab', () => {
+  const iSig = appSrc.indexOf('function TouchesScreen(');
+  const iSigEnd = appSrc.indexOf(') {', iSig);
+  assert.ok(appSrc.slice(iSig, iSigEnd).includes('openTab'), 'TouchesScreen sans prop openTab');
+  const seg = appSrc.slice(iSig, iSig + 4000);
+  assert.ok(seg.includes("tab: 'appareil'"), 'lien vers Appareil absent de Touches');
+});
+T('Sites d appel : openTab transmise a AudioScreen et TouchesScreen', () => {
+  assert.ok(/<AudioScreen [^>]*openTab=\{openTab\}/.test(appSrc), 'openTab non transmise a AudioScreen');
+  assert.ok(/<TouchesScreen [^>]*openTab=\{openTab\}/.test(appSrc), 'openTab non transmise a TouchesScreen');
 });
 
 console.log(process.exitCode ? '\nECHEC : tests en echec' : '\nSUCCES : ' + passed + ' tests');
