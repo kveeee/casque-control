@@ -252,7 +252,7 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
   }
   assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
 });
-T('app.json : version 0.7.17', () => { assert.strictEqual(appJson.expo.version, '0.7.17'); });
+T('app.json : version 0.7.18', () => { assert.strictEqual(appJson.expo.version, '0.7.18'); });
 T('0.7.16 : animation plus vive (150 ms, glissement 56)', () => {
   assert.ok(appSrc.includes('duration: 150'), 'durée non réduite (les slides étaient lents)');
   assert.ok(!appSrc.includes('duration: 240'), 'ancienne durée 240 encore présente');
@@ -435,6 +435,92 @@ T('Touches : carte de liens vers Appareil et Son + prop openTab', () => {
 T('Sites d appel : openTab transmise a AudioScreen et TouchesScreen', () => {
   assert.ok(/<AudioScreen [^>]*openTab=\{openTab\}/.test(appSrc), 'openTab non transmise a AudioScreen');
   assert.ok(/<TouchesScreen [^>]*openTab=\{openTab\}/.test(appSrc), 'openTab non transmise a TouchesScreen');
+});
+
+console.log('== 0.7.18 : correctifs du retour de test ==');
+T('GRAVE : le curseur plafond des Réglages écrit dans S.maxVolume (avant : clé morte S.limits.maxVolume)', () => {
+  assert.ok(!appSrc.includes('L.maxVolume'), 'L.maxVolume (clé morte) encore présent');
+  const seg = appSrc.slice(appSrc.indexOf('Volume maximal</Text>'), appSrc.indexOf('Volume maximal</Text>') + 800);
+  assert.ok(seg.includes('set({ maxVolume: v })'), 'le curseur des Réglages doit écrire S.maxVolume');
+  assert.ok(seg.includes('TrackPlayer.setVolume'), 'le nouveau plafond doit s’appliquer immédiatement au volume');
+});
+T('Plus de rouge permanent sur le plafond à 100 % (la trame rouge ?)', () => {
+  const seg = appSrc.slice(appSrc.indexOf('Plafond de volume'), appSrc.indexOf('Plafond de volume') + 900);
+  assert.ok(!seg.includes("'#c55'"), 'barre du plafond encore rouge à 100 %');
+  assert.ok(!/color: S.maxVolume > 85 \? '#e06666'/.test(seg), 'chiffre du plafond encore rouge');
+});
+T('Menu morceau : feuille intégrée (plus d’Alert à 4 boutons, limite Android 3)', () => {
+  assert.ok(appSrc.includes('setMenuTrack'), 'état menuTrack absent');
+  assert.ok(!/Alert.alert\([\s\S]{0,80}Actions|Lire maintenant', onPress/.test(appSrc.split('setMenuTrack')[0]), 'ancien Alert 4 boutons encore présent');
+  const seg = appSrc.slice(appSrc.indexOf('setMenuTrack'), appSrc.indexOf('function fmtTime'));
+  assert.ok(seg.includes('<Modal'), 'Modal de la feuille absent');
+  for (const l of ['Lire maintenant', 'Lire ensuite', 'Lire à la fin']) assert.ok(seg.includes(l), 'action manquante : ' + l);
+});
+T('Pochette : recherche Internet activée par défaut + migration', () => {
+  assert.ok(/coverLookup: true/.test(appSrc), 'coverLookup pas activé par défaut');
+  assert.ok(appSrc.includes('coverLookupV2'), 'migration coverLookup absente');
+  assert.ok(appSrc.includes('Recherche Internet en cours'), 'statut visible de recherche absent');
+});
+T('Recherche catalogue remontée sous le titre de Musique', () => {
+  const iHead = appSrc.indexOf('title="Musique"');
+  const iSearch = appSrc.indexOf('Rechercher un titre ou un artiste');
+  const iMoods = appSrc.indexOf('Mood cible des fichiers import');
+  assert.ok(iHead > 0 && iSearch > iHead && iSearch < iMoods, 'la recherche doit être entre le titre et la carte d’import');
+});
+T('Batterie du casque : module natif + affichage', () => {
+  const kt = fs.readFileSync('modules/casque-audio/android/src/main/java/expo/modules/casqueaudio/CasqueAudioModule.kt', 'utf8');
+  assert.ok(kt.includes('batteryLevels'), 'Function batteryLevels absente du Kotlin');
+  assert.ok(kt.includes('getBatteryLevel'), 'getBatteryLevel absent du Kotlin');
+  assert.ok(appSrc.includes('batteryLevels'), 'JS ne lit pas batteryLevels');
+  assert.ok(appSrc.includes('battery={batt}'), 'battery non transmise à AppareilScreen');
+  assert.ok(appSrc.includes('\U0001f50b ') || appSrc.includes('🔋 '), 'affichage batterie absent dans la liste');
+});
+T('Universalité : plus de mention oraimo dans les fonctions du casque', () => {
+  const seg = appSrc.slice(appSrc.indexOf('Fonctions du casque'), appSrc.indexOf('function AudioScreen'));
+  assert.ok(!seg.includes('oraimo'), 'mention oraimo dans la matrice de compatibilité');
+  assert.ok(seg.includes('Universel'), 'desc universelle du mode jeu absente');
+});
+T('Accueil enrichi : hero dégradé + actions rapides', () => {
+  const j1 = appSrc.indexOf('function AccueilScreen');
+  const j2 = appSrc.indexOf('function ReglagesScreen({');
+  const seg = appSrc.slice(j1, j2 > j1 ? j2 : undefined);
+  assert.ok(seg.includes('LGView'), 'hero dégradé absent');
+  assert.ok(seg.includes('Casque') && seg.includes('Continuer'), 'actions rapides absentes');
+});
+T('Aucune carte vide dans Appareil (restes de gabarit)', () => {
+  assert.ok(!/<Card[^>]*>\s*<\/Card>/.test(appSrc), 'carte vide détectée');
+});
+
+T('Notification : changement de thème ré-émet les options COMPLÈTES (pas seulement { color })', () => {
+  assert.ok(!appSrc.includes('updateOptions({ color:'), 'updateOptions PARTIEL { color } encore présent — RNTP remplace tout l’objet (couleur perdue + boutons fragilisés)');
+  const iEff = appSrc.indexOf('}, [ui.hue, player.track]);');
+  assert.ok(iEff > 0, 'effet thème->notification introuvable');
+  const iStart = appSrc.lastIndexOf('useEffect', iEff);
+  const seg = appSrc.slice(iStart, iEff);
+  assert.ok(seg.includes('notifOptions(ui.hue)'), 'l’effet doit ré-émettre notifOptions COMPLET');
+  const iN = appSrc.indexOf('const notifOptions');
+  const segN = appSrc.slice(iN, iN + 600); // fenêtre large : '|| {};' du Cap court-circuite un slice sur '};'
+  assert.ok(segN.includes('colorized: true'), 'colorized absent de notifOptions');
+  assert.ok(segN.includes('color: argbFromHue(hue)'), 'couleur absente de notifOptions');
+});
+
+T('Diagnostic BLE : le rapport d’ÉCHEC est partageable (blocage MIUI)', () => {
+  const iCatch = appSrc.indexOf('const failReport');
+  assert.ok(iCatch > 0, 'rapport d’échec absent du catch');
+  const seg = appSrc.slice(iCatch, iCatch + 400);
+  assert.ok(seg.includes('report: failReport'), 'le catch ne stocke pas failReport dans report');
+  assert.ok(seg.includes('Casque attendu'), 'rapport d’échec sans contexte (casque attendu)');
+});
+
+T('BLE : contournement du scan — connexion directe à l’appairé', () => {
+  const kt = fs.readFileSync('modules/casque-audio/android/src/main/java/expo/modules/casqueaudio/CasqueAudioModule.kt', 'utf8');
+  assert.ok(kt.includes('bondedBluetooth'), 'Function bondedBluetooth absente du Kotlin');
+  assert.ok(kt.includes('dev.address'), 'adresse MAC absente du Kotlin');
+  assert.ok(appSrc.includes('tryDirectConnect'), 'contournement absent du diagnostic');
+  assert.ok(appSrc.includes('connectToDevice(cand.address'), 'connexion directe par adresse absente');
+  assert.ok(appSrc.includes('checklist MIUI'), 'checklist MIUI absente du message d’échec');
+  const i = appSrc.indexOf('const direct = await tryDirectConnect();');
+  assert.ok(i > 0 && appSrc.slice(i, i + 200).includes('throw scanErr'), 'l’erreur du scan doit rester visible si la connexion directe échoue aussi');
 });
 
 console.log(process.exitCode ? '\nECHEC : tests en echec' : '\nSUCCES : ' + passed + ' tests');

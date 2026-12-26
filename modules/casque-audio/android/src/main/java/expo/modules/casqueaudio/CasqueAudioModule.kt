@@ -1,5 +1,6 @@
 package expo.modules.casqueaudio
 
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
@@ -34,6 +35,21 @@ class CasqueAudioModule : Module() {
       startWatch()
       return@Function true
     }
+
+    // 0.7.18 (retour utilisateur : « mon casque diffuse la batterie dans les paramètres
+    // Bluetooth ») : on lit exactement la MÊME source — Android met en cache le niveau de
+    // batterie que le casque envoie par le profil Bluetooth (AT+IPHONEACCEV / AVRCP / GATT).
+    // API 29+ : BluetoothDevice.getBatteryLevel() est une API publique.
+    Function("batteryLevels") {
+      return@Function batteryLevels()
+    }
+
+    // 0.7.18 : liste des appareils Bluetooth DÉJÀ APPAIRÉS (nom + adresse MAC).
+    // Utilité : sur certains MIUI, le SCAN BLE ne voit rien — mais on peut se connecter
+    // DIRECTEMENT à un appareil appairé par son adresse, sans scan et sans Localisation.
+    Function("bondedBluetooth") {
+      return@Function bondedBluetooth()
+    }
   }
 
   private fun listOutputs(): List<Map<String, Any>> {
@@ -65,6 +81,45 @@ class CasqueAudioModule : Module() {
       }
     }
     return ArrayList(byName.values)
+  }
+
+  private fun bondedBluetooth(): List<Map<String, Any>> {
+    val out = ArrayList<Map<String, Any>>()
+    try {
+      val bm = appContext.reactContext?.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        ?: return out
+      val adapter = bm.adapter ?: return out
+      val bonded = adapter.bondedDevices ?: return out
+      for (dev in bonded) {
+        try {
+          val row = HashMap<String, Any>()
+          row["name"] = try { dev.name } catch (e: SecurityException) { null } ?: "?"
+          row["address"] = dev.address
+          out.add(row)
+        } catch (e: Exception) { /* un appareil illisible ne bloque pas les autres */ }
+      }
+    } catch (e: Exception) { /* adaptateur absent (Bluetooth off) -> liste vide */ }
+    return out
+  }
+
+  private fun batteryLevels(): Map<String, Any> {
+    val out = LinkedHashMap<String, Any>()
+    try {
+      val bm = appContext.reactContext?.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        ?: return out
+      val adapter = bm.adapter ?: return out
+      val bonded = adapter.bondedDevices ?: return out
+      for (dev in bonded) {
+        try {
+          val name = try { dev.name } catch (e: SecurityException) { null } ?: dev.address
+          val lvl: Int = if (android.os.Build.VERSION.SDK_INT >= 29) {
+            try { dev.getBatteryLevel() } catch (e: SecurityException) { -1 }
+          } else -1
+          if (lvl in 0..100) out[name] = lvl
+        } catch (e: Exception) { /* un appareil illisible ne bloque pas les autres */ }
+      }
+    } catch (e: Exception) { /* adaptateur absent (Bluetooth off) -> map vide */ }
+    return out
   }
 
   private fun startWatch() {

@@ -140,7 +140,7 @@ const DEFAULT_STATE = {
   bgUri: '',
   bgOn: false,
   bgGrad: 3,
-  coverLookup: false,
+  coverLookup: true, // 0.7.18 : activé par défaut (retour utilisateur : la pochette ne se chargeait jamais)
   volume: 60,
   // 0.7.15 : plafond par défaut relevé à 100 % (retour utilisateur : le volume était bridé).
   // L'avertissement auditif (>85 %) reste affiché, mais rien n'est bloqué par défaut.
@@ -360,7 +360,7 @@ function PageHead({ ui, icon, title, sub, onBack }) {
   );
 }
 
-function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, openTab, bleDiag, runBleDiag }) {
+function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, openTab, bleDiag, runBleDiag, battery }) {
   const list = (outputs || []).length ? outputs : (connected ? [{ name: deviceName || 'Casque', type: 'A2DP', bluetooth: true }] : []);
   return (
     <View>
@@ -376,7 +376,7 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
             </View>
             <View style={{ flex: 1, marginLeft: 10 }}>
               <Text style={{ fontSize: 13, fontWeight: '500', color: ui.g.txt }} numberOfLines={1}>{o.name || 'Sortie audio'}</Text>
-              <Text style={{ fontSize: 11, color: ui.g.sub }}>{deviceKind(o)}</Text>
+              <Text style={{ fontSize: 11, color: ui.g.sub }}>{deviceKind(o)}{battery && battery[o.name] != null ? '  🔋 ' + battery[o.name] + ' %' : ''}</Text>
             </View>
             <View style={[st.dot, { backgroundColor: (o.bluetooth || o.wired) ? ui.a.text : ui.g.chip }]} />
           </View>
@@ -386,8 +386,6 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
         </TouchableOpacity>
       </Card>
 
-      <Card ui={ui} style={{ marginBottom: 12 }}>
-      </Card>
 
       <Card ui={ui} style={{ marginBottom: 12 }}>
         <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 4 }}>{'\ud83d\udd2c'} Diagnostic BLE (phase 0.7)</Text>
@@ -455,9 +453,15 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
       <Card ui={ui} style={{ marginBottom: 12 }}>
         <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 2 }}>Fonctions du casque — compatibilité</Text>
         <Text style={{ fontSize: 11, color: ui.g.sub, marginBottom: 10 }}>Chaque fonction est honnête : réelle, prévue, ou impossible sur ce modèle.</Text>
-        <MatRow ui={ui} status="appareil" icon="🎮" title="Mode jeu" desc="Fonction native du casque (notice oraimo) : appuie 2 secondes sur le bouton tactile — sans app. Marche avec tout casque qui propose ce geste." />
+        <MatRow ui={ui} status="appareil" icon="🎮" title="Mode jeu" desc="Universel : sur la plupart des casques à bouton tactile, appuie 2 secondes — sans app. Voir la notice de ton casque pour la combinaison exacte." />
         <MatRow ui={ui} status="non" icon="🔇" title="ANC / Réduction de bruit" onOpen={() => openTab && openTab('audio')} desc="L’OpenLoop est un casque ouvert (open-ear) : il n’a pas d’ANC à piloter. Le réglage ANC de l’app vit dans l’écran Son, pour un casque qui en a un." />
-        <MatRow ui={ui} status="bientot" icon="🔋" title="Batterie du casque" desc="La plupart des casques ne la diffusent que via leur protocole propriétaire." />
+        <MatRow ui={ui} status={(battery && (battery[deviceName] != null ? battery[deviceName] : Object.values(battery || {})[0]) != null) ? 'appareil' : 'bientot'} icon="🔋" title="Batterie du casque"
+          desc={(() => {
+            const v = battery && (battery[deviceName] != null ? battery[deviceName] : Object.values(battery || {})[0]);
+            return v != null
+              ? 'Batterie actuelle : ' + v + ' % (lue depuis Android, comme dans les paramètres Bluetooth). Appuie sur ↻ Revérifier pour actualiser.'
+              : 'Branche ton casque en Bluetooth, puis ↻ Revérifier : Android met en cache le niveau que le casque diffuse (comme dans ses paramètres Bluetooth). Si ton casque n’en diffuse pas, ce sera au protocole du fabricant.';
+          })()} />
         <MatRow ui={ui} status="appareil" icon="👆" title="Gestes personnalisés" onOpen={() => openTab && openTab('touches')} desc="La page Touches de l’app gère les touches et raccourcis ; remapper les touches du casque lui-même demande le protocole du fabricant." />
       </Card>
 
@@ -539,17 +543,18 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, o
         <View style={{ marginTop: 12 }}>
           <View style={st.rowBetween}>
             <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>🎚 Plafond de volume</Text>
-            <Text style={{ fontSize: 14, color: S.maxVolume > 85 ? '#e06666' : ui.a.text }}>{S.maxVolume} %</Text>
+            <Text style={{ fontSize: 14, color: ui.a.text }}>{S.maxVolume} %</Text>
           </View>
-          <Bar ui={ui} min={40} max={100} value={S.maxVolume} color={S.maxVolume > 85 ? '#c55' : null}
+          {/* 0.7.18 : plus de rouge permanent — à 100 % la barre prend la couleur du thème (l'utilisateur lisait « bloqué »). */}
+          <Bar ui={ui} min={40} max={100} value={S.maxVolume}
             onChange={(v) => {
               if (v > 85 && S.maxVolume <= 85) {
                 Alert.alert('Volume élevé', 'Au-delà de 85 %, le niveau peut dépasser 80 dB(A) (EN 50332, OMS 60/60).', [{ text: 'OK' }]);
               }
               set({ maxVolume: v });
             }} />
-          <Text style={{ fontSize: 10, color: ui.g.sub, marginTop: 4 }}>
-            {S.maxVolume > 85 ? '⚠ Risque auditif au-delà de 85 %' : 'Seuil recommandé (≤ 85 %) : norme OMS'}
+          <Text style={{ fontSize: 10, color: S.maxVolume > 85 ? '#d9a441' : ui.g.sub, marginTop: 4 }}>
+            {S.maxVolume > 85 ? '⚠ Au-delà de 85 %, prudence auditive (réglable librement)' : 'Seuil recommandé (≤ 85 %) : norme OMS'}
           </Text>
         </View>
       </Card>
@@ -589,6 +594,9 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, o
 function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTrack, prevTrack, seekBy, seekTo, openPlayer, onOpenAudio, queueAdd }) {
   const [moodFilter, setMoodFilter] = useState(null);
   const [q, setQ] = useState('');
+  // 0.7.18 : menu morceau en feuille INTÉGRÉE (Modal) — l’Alert d’Android ne supporte que 3 boutons,
+  // or on en avait 4 (Annuler / Lire maintenant / Lire ensuite / Lire à la fin) : comportement
+  // non garanti, suspect n°1 du plantage rapporté. Une feuille maison n’a AUCUNE limite de boutons.
   const [showAdd, setShowAdd] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newArtist, setNewArtist] = useState('');
@@ -665,6 +673,23 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
   return (
     <View>
       <PageHead ui={ui} icon="🎵" title="Musique" sub="Ta bibliothèque locale — moods, files et lecture" />
+
+      {/* 0.7.18 : recherche remontée sous le titre (retour utilisateur : trop enterrée en bas) */}
+      <View style={[st.input, { flexDirection: 'row', alignItems: 'center', borderColor: ui.g.chip, marginBottom: 10, backgroundColor: ui.g.c2 }]}>
+        <Text style={{ fontSize: 14, color: ui.g.sub, marginRight: 8 }}>🔍</Text>
+        <TextInput
+          value={q}
+          onChangeText={setQ}
+          placeholder="Rechercher un titre ou un artiste…"
+          placeholderTextColor={ui.g.sub}
+          style={{ flex: 1, fontSize: 14, color: ui.g.txt, paddingVertical: 6 }}
+        />
+        {q ? (
+          <TouchableOpacity onPress={() => setQ('')} accessibilityLabel="Effacer la recherche">
+            <Text style={{ color: ui.g.sub, fontSize: 15, paddingHorizontal: 6 }}>✕</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
       <TouchableOpacity activeOpacity={0.9} onPress={onOpenAudio}>
         <Card ui={ui} style={{ marginBottom: 12 }}>
           <View style={st.rowBetween}>
@@ -756,22 +781,6 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
         )}
       </Card>
 
-      <View style={[st.input, { flexDirection: 'row', alignItems: 'center', borderColor: ui.g.chip, marginBottom: 10, backgroundColor: ui.g.c2 }]}>
-        <Text style={{ fontSize: 14, color: ui.g.sub, marginRight: 8 }}>🔍</Text>
-        <TextInput
-          value={q}
-          onChangeText={setQ}
-          placeholder="Rechercher un titre ou un artiste…"
-          placeholderTextColor={ui.g.sub}
-          style={{ flex: 1, fontSize: 14, color: ui.g.txt, paddingVertical: 6 }}
-        />
-        {q ? (
-          <TouchableOpacity onPress={() => setQ('')} accessibilityLabel="Effacer la recherche">
-            <Text style={{ color: ui.g.sub, fontSize: 15, paddingHorizontal: 6 }}>✕</Text>
-          </TouchableOpacity>
-        ) : null}
-      </View>
-
       {filtered.map((t) => {
         const isPlaying = player.track && player.track.id === t.id && player.playing;
         return (
@@ -797,16 +806,7 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
                 <Text style={{ fontSize: 16, color: t.fav ? ui.a.text : ui.g.chip }}>♥</Text>
               </TouchableOpacity>
               <TouchableOpacity style={{ marginLeft: 10 }} accessibilityLabel="Actions du morceau"
-                onPress={() => Alert.alert(
-                  t.title || 'Morceau',
-                  'Artiste : ' + (t.artist || 'inconnu'),
-                  [
-                    { text: 'Annuler', style: 'cancel' },
-                    { text: 'Lire maintenant', onPress: () => play(t) },
-                    { text: 'Lire ensuite', onPress: () => queueAdd && queueAdd(t, 'next') },
-                    { text: 'Lire à la fin', onPress: () => queueAdd && queueAdd(t, 'end') },
-                  ]
-                )}>
+                onPress={() => setMenuTrack(t)}>
                 <Text style={{ fontSize: 17, color: ui.g.chip }}>⋯</Text>
               </TouchableOpacity>
               <TouchableOpacity style={{ marginLeft: 12 }} onPress={() => Alert.alert('Supprimer', 'Supprimer « ' + t.title + " » de la bibliothèque ?", [{ text: 'Annuler', style: 'cancel' }, { text: 'Supprimer', style: 'destructive', onPress: () => set({ tracks: S.tracks.filter((x) => x.id !== t.id) }) }])}>
@@ -823,6 +823,32 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
           </Text>
         </Card>
       )}
+
+      {/* 0.7.18 : feuille d’actions du morceau (remplace l’Alert à 4 boutons) */}
+      <Modal visible={!!menuTrack} transparent animationType="slide" onRequestClose={() => setMenuTrack(null)}>
+        <TouchableOpacity style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' }} activeOpacity={1} onPress={() => setMenuTrack(null)}>
+          <View style={{ marginTop: 'auto', backgroundColor: ui.g.c1, borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 18, paddingBottom: 28 }}>
+            <Text style={{ fontSize: 15, fontWeight: '700', color: ui.g.txt, marginBottom: 2 }} numberOfLines={1}>{menuTrack ? menuTrack.title : ''}</Text>
+            <Text style={{ fontSize: 11, color: ui.g.sub, marginBottom: 12 }}>{menuTrack ? (menuTrack.artist || 'Artiste inconnu') : ''}</Text>
+            {[
+              { icon: '▶️', label: 'Lire maintenant', fn: () => play(menuTrack) },
+              { icon: '⏭', label: 'Lire ensuite', fn: () => queueAdd && queueAdd(menuTrack, 'next') },
+              { icon: '🔚', label: 'Lire à la fin', fn: () => queueAdd && queueAdd(menuTrack, 'end') },
+              { icon: '♥️', label: (menuTrack && menuTrack.fav) ? 'Retirer des favoris' : 'Ajouter aux favoris', fn: () => set({ tracks: S.tracks.map((x) => (x.id === menuTrack.id ? { ...x, fav: !x.fav } : x)) }) },
+              { icon: '🗑️', label: 'Supprimer de la bibliothèque', danger: true, fn: () => set({ tracks: S.tracks.filter((x) => x.id !== menuTrack.id) }) },
+            ].map((a) => (
+              <TouchableOpacity key={a.label}
+                onPress={() => { setMenuTrack(null); try { a.fn(); } catch (e) { Alert.alert('Action impossible', String((e && e.message) || e)); } }}
+                style={{ paddingVertical: 13, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ui.g.line }}>
+                <Text style={{ fontSize: 14, color: a.danger ? '#e06666' : ui.g.txt }}>{a.icon}  {a.label}</Text>
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity onPress={() => setMenuTrack(null)} style={{ marginTop: 6, borderRadius: 16, paddingVertical: 12, alignItems: 'center', backgroundColor: ui.g.soft }}>
+              <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>Annuler</Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </Modal>
     </View>
   );
 }
@@ -871,6 +897,10 @@ function PlayerScreen({ ui, player, onClose, togglePlay, nextTrack, prevTrack, s
             return (
               <View style={{ width: 220, height: 220, borderRadius: 28, backgroundColor: ui.a.mid, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 20, elevation: 8 }}>
                 <Text style={{ fontSize: 84, fontWeight: '700', color: ui.a.onAccent }}>{((t.title || '♪').trim().charAt(0) || '♪').toUpperCase()}</Text>
+                {/* 0.7.18 : plus de silence — on dit CE QUI SE PASSE sur la pochette */}
+                <Text style={{ fontSize: 11, color: ui.a.onAccent, opacity: 0.85, textAlign: 'center', paddingHorizontal: 18, marginTop: 6 }} numberOfLines={2}>
+                  {coverBusy ? 'Recherche Internet en cours…' : 'Pas de pochette trouvée — touche 🖼 Pochette ci-dessous pour chercher ou choisir une image'}
+                </Text>
               </View>
             );
           })()}
@@ -1135,18 +1165,21 @@ function TouchesScreen({ ui, S, set, requirePin, onBack, openTab }) {
 // État réel des fonctionnalités vs nos 3 objectifs (universalité, protection, musique locale).
 // Mis à jour À CHAQUE version — rien de simulé : 'fait' = testé en CI, 'partiel' = marche avec limites, 'a-venir' = bloqué/prévu.
 const FEAT_STATUS = [
-  ['Diagnostic BLE (services, batterie du casque)', 'fait', 'Lit les services réels + la batterie standard BLE (2A19)'],
+  ['Diagnostic BLE (services du casque)', 'partiel', '0.7.18 : si le SCAN est bloqué par MIUI, Déclic se connecte maintenant DIRECTEMENT à l’appairé par son adresse (sans scan). Si la connexion directe réussit, on lit les services = protocole débloqué'],
   ['Permissions BLE, Xiaomi inclus', 'fait', '0.7.7 : Localisation fine demandée aussi (sinon MIUI bloque le scan)'],
   ['Lecteur local (import, lecture, ±5 s)', 'fait', 'Boutons ±5 s dans le lecteur + barre de progression tactile ; erreurs de lecture affichées'],
-  ['Pochettes (galerie + Internet)', 'fait', 'Tape la pochette dans le lecteur : Choisir une image ou Rechercher sur Internet (search auto désactivée par défaut, activable dans Réglages)'],
+  ['Pochettes (galerie + Internet)', 'fait', '0.7.18 : recherche Internet ACTIVÉE par défaut (le nom du morceau va à iTunes) + message visible quand rien n’est trouvé'],
   ['Fichiers importés stockés en dur (survivent aux mises à jour)', 'partiel', '0.7.7 : les NOUVEAUX imports sont copiés en zone durable ; les anciens (cache) doivent être réimportés une fois'],
-  ['Protection auditive (plafond volume, quota 60/60)', 'fait', 'Réglable dans Réglages > Protection'],
+  ['Protection auditive (plafond volume, quota 60/60)', 'fait', '0.7.18 CORRECTIF GRAVE : le curseur des Réglages écrivait dans une clé jamais lue (contrôle mort) — réparé, le plafond est réellement réglable'],
   ['Sauvegarde / restauration JSON', 'partiel', 'Export + import OK ; les fichiers audio ne sont pas copiés (chemins seulement)'],
   ['Volume : contrôle réel du casque', 'partiel', 'Le plafond agit sur le volume de l app ; piloter le volume physique du casque exige le protocole'],
-  ['EQ, ANC, mode jeu via l app', 'a-venir', 'Bloqué sur le rapport Diagnostic BLE de TON casque — envoie-le pour débloquer'],
+  ['EQ, ANC, mode jeu via l app', 'a-venir', 'Bloqué sur le rapport Diagnostic BLE de TON casque — envoie-le pour débloquer. Le mode jeu natif (2 s sur le bouton) marche déjà sans app'],
   ['Gestes personnalisés / remappage', 'a-venir', 'Même blocage : il faut connaître les commandes acceptées par le casque'],
   ['Automatisations (règles d écoute)', 'a-venir', 'Après le protocole — une règle sans moteur est un faux bouton'],
   ['Streaming (Spotify, Deezer)', 'a-venir', 'Plus tard'],
+  ['Liens centralisés (modèle pages web)', 'fait', '0.7.17 : ANC/Gestes pointent vers les écrans centralisés ; cartes de liens dans Son et Touches'],
+  ['Menu morceau (lire maintenant / ensuite / fin)', 'fait', '0.7.18 : feuille intégrée — l’Alert Android était limitée à 3 boutons sur 4 (suspect du plantage rapporté)'],
+  ['Batterie du casque (comme paramètres Bluetooth)', 'fait', '0.7.18 : lit le niveau mis en cache par Android (la MÊME source que les paramètres Bluetooth) — bouton ↻ Revérifier'],
 ];
 const FEAT_LABEL = { fait: ['Fait', '#3aa981'], partiel: ['Partiel', '#d08c3a'], 'a-venir': ['À venir', '#8a8f98'] };
 
@@ -1284,17 +1317,20 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
         <View style={{ marginTop: 12 }}>
           <View style={st.rowBetween}>
             <Text style={{ fontSize: 11, color: ui.g.sub }}>Volume maximal</Text>
-            <Text style={{ fontSize: 11, color: L.maxVolume > 85 ? '#e06666' : ui.a.text }}>{L.maxVolume} %</Text>
+            <Text style={{ fontSize: 11, color: ui.a.text }}>{S.maxVolume} %</Text>
           </View>
-          <Bar ui={ui} min={40} max={100} value={L.maxVolume} color={L.maxVolume > 85 ? '#c55' : null}
+          <Bar ui={ui} min={40} max={100} value={S.maxVolume}
             onChange={(v) => {
-              if (v > 85 && L.maxVolume <= 85) {
+              if (v > 85 && S.maxVolume <= 85) {
                 Alert.alert('Volume maximal élevé', 'Au-delà de 85 %, risque auditif (EN 50332-1/2, ITU-T H.870).', [{ text: "J'ai compris" }]);
               }
-              setL({ maxVolume: v });
+              set({ maxVolume: v });
+              if (TrackPlayer && TrackPlayer.setVolume) TrackPlayer.setVolume(Math.min(S.volume, v) / 100).catch(() => {});
+              // 0.7.18 CORRECTIF GRAVE : avant, cette barre écrivait dans S.limits.maxVolume — une clé
+              // que le moteur audio ne lit JAMAIS : le contrôle était mort (retour utilisateur : « mytho »).
             }} />
           <Text style={{ fontSize: 10, color: ui.g.sub, marginTop: 4 }}>
-            {L.maxVolume > 85 ? '⚠ Risque auditif au-delà de 85 %' : 'Seuil recommandé (≤ 85 %) : norme OMS'}
+            {S.maxVolume > 85 ? '⚠ Risque auditif au-delà de 85 % (information — rien n’est bloqué)' : 'Seuil recommandé (≤ 85 %) : norme OMS'}
           </Text>
         </View>
         <View style={{ marginTop: 8 }}>
@@ -1336,7 +1372,7 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
 
 
       <Section ui={ui} icon="🗑" title="Données" sub="Vie privée : tout est stocké sur le téléphone, aucune télémétrie">
-        <ToggleRow ui={ui} label="Pochettes automatiques (Internet)" desc="Quand un morceau joue, son nom est envoyé à iTunes pour trouver la pochette. Désactivé par défaut — la recherche reste possible à la main dans le lecteur."
+        <ToggleRow ui={ui} label="Pochettes automatiques (Internet)" desc="Quand un morceau joue, son nom est envoyé à iTunes pour trouver la pochette. Activé par défaut — si rien n’est trouvé, touche la pochette dans le lecteur pour réessayer ou choisir une image."
           value={S.coverLookup} onChange={(v) => set({ coverLookup: v })} />
         <TouchableOpacity onPress={doExport} style={[st.dashedBtn, { borderColor: ui.g.chip, marginBottom: 8 }]}>
           <Text style={{ fontSize: 13, color: ui.g.txt }}>⬆ Exporter mes données (sauvegarde .json)</Text>
@@ -1385,6 +1421,37 @@ function AccueilScreen({ ui, S, connected, deviceName, openTab, play }) {
   return (
     <View>
       <Text style={{ fontSize: 24, fontWeight: '700', color: ui.g.txt, marginVertical: 14 }}>{hello} 👋</Text>
+
+      {/* 0.7.18 : hero dégradé + actions rapides (retour utilisateur : accueil trop simple) */}
+      {LGView ? (
+        <View style={{ borderRadius: 22, overflow: 'hidden', marginBottom: 12 }}>
+          <LGView start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} colors={[ui.a.deep, ui.a.mid]}>
+            <View style={{ padding: 18 }}>
+              <Text style={{ fontSize: 11, color: ui.a.onAccent, opacity: 0.85, letterSpacing: 2 }}>DÉCLIC</Text>
+              <Text style={{ fontSize: 19, fontWeight: '700', color: ui.a.onAccent, marginTop: 4 }}>
+                {connected ? (deviceName || 'Casque') + ' prêt' : 'Ton son, ton casque, tes moods'}
+              </Text>
+              <Text style={{ fontSize: 12, color: ui.a.onAccent, opacity: 0.9, marginTop: 4 }}>
+                {S.tracks.length} morceau{(S.tracks.length > 1) ? 's' : ''} · {moods.length} humeur{(moods.length > 1) ? 's' : ''} · {connected ? 'casque connecté' : 'casque absent'}
+              </Text>
+            </View>
+          </LGView>
+        </View>
+      ) : null}
+      <View style={{ flexDirection: 'row', marginBottom: 12 }}>
+        {[
+          { icon: '▶️', label: 'Continuer', tab: 'musique' },
+          { icon: '🎵', label: 'Musique', tab: 'musique' },
+          { icon: '🎚', label: 'Son', tab: 'audio' },
+          { icon: '📱', label: 'Casque', tab: 'appareil' },
+        ].map((qa) => (
+          <TouchableOpacity key={qa.label} onPress={() => openTab(qa.tab)}
+            style={{ flex: 1, alignItems: 'center', paddingVertical: 10, marginHorizontal: 3, borderRadius: 16, backgroundColor: ui.g.soft, borderWidth: 1, borderColor: ui.g.line }}>
+            <Text style={{ fontSize: 17 }}>{qa.icon}</Text>
+            <Text style={{ fontSize: 10, color: ui.g.txt, marginTop: 3 }}>{qa.label}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
 
       <TouchableOpacity activeOpacity={0.9} onPress={() => openTab('appareil')}>
         <Card ui={ui} style={{ marginBottom: 12, borderColor: connected ? ui.a.mid : ui.g.line }}>
@@ -1595,26 +1662,53 @@ function AppComponent() {
       setBleDiag((s) => ({ ...s, log: 'Recherche du casque en BLE (15 s max)\u2026' }));
       const target = (deviceName || 'oraimo').toLowerCase();
       const seen = new Map();
-      const found = await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { try { mgr.stopDeviceScan(); } catch (e) {} reject(new Error('Casque introuvable en BLE (recherche : oraimo / openloop / ' + (deviceName || '?') + '). Appareils BLE vus autour de toi : ' + ([...seen.keys()].slice(0, 12).join(', ') || 'AUCUN \u2014 active la Localisation du t\u00e9l\u00e9phone et mets le casque en mode appairage, puis r\u00e9essaie.'))); }, 15000);
-        mgr.startDeviceScan(null, null, (err, d) => {
-          if (err) { clearTimeout(timer); try { mgr.stopDeviceScan(); } catch (e) {} reject(err); return; }
-          if (d && (d.name || d.localName)) {
-            seen.set(d.name || d.localName, true);
-            // 0.7.16 (retour utilisateur : « rien qui s'affiche ») : progression VIVUE —
-            // on montre combien d'appareils BLE sont perçus pendant la recherche.
-            if (seen.size % 3 === 1) {
-              setBleDiag((s) => ({ ...s, log: 'Recherche du casque en BLE (15 s max)… ' + seen.size + ' appareil(s) détecté(s) autour de toi…' }));
+      // 0.7.18 CONTORNEMENT DU SCAN (retour utilisateur : le scan ne voit RIEN sur son Xiaomi) :
+      // si le scan échoue, on se connecte DIRECTEMENT à un appareil déjà APPAIRÉ par son adresse
+      // MAC — pas de scan, pas de Localisation, rien à accorder à MIUI.
+      const tryDirectConnect = async () => {
+        try {
+          if (!CasqueAudio || !CasqueAudio.bondedBluetooth) return null;
+          const bonded = (await CasqueAudio.bondedBluetooth()) || [];
+          if (!bonded.length) return null;
+          const tgt = (deviceName || '').toLowerCase();
+          const cand = bonded.find((b) => {
+            const n = (b.name || '').toLowerCase();
+            return n.includes('oraimo') || n.includes('openloop') || (!!tgt && n.includes(tgt));
+          }) || bonded[0];
+          if (!cand || !cand.address) return null;
+          setBleDiag((s) => ({ ...s, log: 'Scan sans résultat — tentative de connexion DIRECTE à « ' + (cand.name || '?') + ' » (déjà appairé, sans scan)…' }));
+          const dev = await mgr.connectToDevice(cand.address, { autoConnect: true });
+          return { dev, how: 'connexion directe à l’appairé (sans scan)' };
+        } catch (e) { return null; }
+      };
+      let found = null; let fromScan = false;
+      try {
+        found = await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => { try { mgr.stopDeviceScan(); } catch (e) {} reject(new Error('Casque introuvable en BLE (recherche : oraimo / openloop / ' + (deviceName || '?') + '). Appareils BLE vus autour de toi : ' + ([...seen.keys()].slice(0, 12).join(', ') || 'AUCUN — checklist MIUI : 1) Localisation du téléphone ACTIVE (avec « Localisation précise » sur Android 12+), 2) économiseur de batterie désactivé pour Déclic (MIUI tue les scans), 3) Bluetooth coupé/recoupé, 4) casque en mode appairage. Déclic tente ensuite une CONNEXION DIRECTE aux appareils déjà appairés.'))); }, 15000);
+          mgr.startDeviceScan(null, null, (err, d) => {
+            if (err) { clearTimeout(timer); try { mgr.stopDeviceScan(); } catch (e) {} reject(err); return; }
+            if (d && (d.name || d.localName)) {
+              seen.set(d.name || d.localName, true);
+              // 0.7.16 (retour utilisateur : « rien qui s'affiche ») : progression VIVUE —
+              // on montre combien d'appareils BLE sont perçus pendant la recherche.
+              if (seen.size % 3 === 1) {
+                setBleDiag((s) => ({ ...s, log: 'Recherche du casque en BLE (15 s max)… ' + seen.size + ' appareil(s) détecté(s) autour de toi…' }));
+              }
             }
-          }
-          const n = ((d && (d.name || d.localName)) || '').toLowerCase();
-          if (n && (n.includes('oraimo') || n.includes('openloop') || (deviceName && n.includes(target)))) {
-            clearTimeout(timer); try { mgr.stopDeviceScan(); } catch (e) {} resolve(d);
-          }
+            const n = ((d && (d.name || d.localName)) || '').toLowerCase();
+            if (n && (n.includes('oraimo') || n.includes('openloop') || (deviceName && n.includes(target)))) {
+              clearTimeout(timer); try { mgr.stopDeviceScan(); } catch (e) {} resolve(d);
+            }
+          });
         });
-      });
-      setBleDiag((s) => ({ ...s, log: 'Connexion \u00e0 ' + (found.name || 'casque') + '\u2026' }));
-      const dev = await found.connect();
+        fromScan = true;
+      } catch (scanErr) {
+        const direct = await tryDirectConnect();
+        if (!direct) throw scanErr; // le message liste les appareils vus + la checklist MIUI
+        found = direct.dev;
+      }
+      setBleDiag((s) => ({ ...s, log: 'Connexion à ' + (found.name || 'casque') + '… ' + (fromScan ? '(trouvé par le scan BLE)' : '(connexion DIRECTE à l’appairé — scan contourné)') }));
+      const dev = fromScan ? await found.connect() : found;
       await dev.discoverAllServicesAndCharacteristics();
       setBleDiag((s) => ({ ...s, log: 'Lecture des services\u2026' }));
       const svcs = await dev.services();
@@ -1640,12 +1734,20 @@ function AppComponent() {
       try { await dev.cancelConnection(); } catch (e) {}
     } catch (e) {
       clearTimeout(hardStop);
-      setBleDiag({ busy: false, log: '\u00c9chec : ' + String((e && e.message) || e), services: null, battery: null, report: null });
+      const msg = String((e && e.message) || e);
+      // 0.7.18 : même en ÉCHEC le rapport est partageable — c'est JUSTEMENT l'échec
+      // (compteur d'appareils vus, état du Bluetooth) qu'il faut envoyer pour localiser
+      // le blocage MIUI. Avant : report null -> pas de bouton Partager en cas d'échec.
+      const failReport = 'Diagnostic BLE Déclic — ÉCHEC\nHeure : ' + new Date().toISOString()
+        + '\nCasque attendu : ' + (deviceName || '?')
+        + '\nErreur : ' + msg;
+      setBleDiag({ busy: false, log: 'Échec : ' + msg, services: null, battery: null, report: failReport });
     }
   }, [deviceName]);
 
   const [eqErr, setEqErr] = useState('');
   const [coverUrl, setCoverUrl] = useState(null);
+  const [batt, setBatt] = useState({}); // 0.7.18 : batterie des appareils Bluetooth appairés (nom -> %)
   const [coverBusy, setCoverBusy] = useState(false);
   const [pinPrompt, setPinPrompt] = useState(null);
   const [pinInput, setPinInput] = useState('');
@@ -1686,6 +1788,9 @@ function AppComponent() {
           // 0.7.15 : migration unique — 85 était l'ANCIEN plafond imposé par défaut,
           // pas un choix de l'utilisateur ; on le débride à 100 %.
           if (s.maxVolume === 85) s.maxVolume = 100;
+          // 0.7.18 : migration unique — les anciens états stockent coverLookup:false (l'ancien
+          // défaut) ; on l'active une fois, l'utilisateur garde la main pour la désactiver.
+          if (s.coverLookup === false && s.coverLookupV2 !== true) { s.coverLookup = true; s.coverLookupV2 = true; }
           return s;
         });
       } catch (e) {}
@@ -1949,6 +2054,7 @@ function AppComponent() {
     try {
       const outs = await CasqueAudio.listOutputs();
       setOutputs(outs || []);
+      try { if (CasqueAudio.batteryLevels) setBatt(await CasqueAudio.batteryLevels() || {}); } catch (e) {}
       const bt = (outs || []).find((o) => o && o.bluetooth);
       if (bt) setConnected(true, bt.name || 'Casque Bluetooth');
       else {
@@ -2157,9 +2263,15 @@ function AppComponent() {
 
   // 0.7.15 (retour utilisateur) : quand on change le thème de l'app, la notification
   // média et l'écran de veille suivent la même couleur — en continu, pendant la lecture.
+  // 0.7.18 CORRECTIF (retour utilisateur : « la barre de la notification ne prend pas la
+  // couleur ») : l'ancien appel n'envoyait que { color } — RNTP REMPLACE alors l'objet
+  // entier : colorized et les capabilities étaient perdus à chaque changement de thème
+  // (couleur non appliquée + boutons fragilisés). On ré-émet les options COMPLÈTES.
+  // Note honnête : sur Android 13+, SI une pochette est affichée, Android peut tirer ses
+  // couleurs de l'image et ignorer la nôtre — sans pochette, la teinte du thème s'applique.
   useEffect(() => {
     if (!TrackPlayer || !TrackPlayer.updateOptions || !player.track) return;
-    TrackPlayer.updateOptions({ color: argbFromHue(ui.hue) }).catch(() => {});
+    TrackPlayer.updateOptions(notifOptions(ui.hue)).catch(() => {});
   }, [ui.hue, player.track]);
 
   function resetAll() {
@@ -2202,7 +2314,7 @@ function AppComponent() {
 
   const screens = {
     accueil: <AccueilScreen ui={ui} S={S} connected={connected} deviceName={deviceName} openTab={openTab} play={play} />,
-    appareil: <AppareilScreen ui={ui} connected={connected} deviceName={deviceName} outputs={outputs} refresh={refreshCasque} busy={casqueBusy} openTab={openTab} bleDiag={bleDiag} runBleDiag={runBleDiag} />,
+    appareil: <AppareilScreen ui={ui} connected={connected} deviceName={deviceName} outputs={outputs} refresh={refreshCasque} busy={casqueBusy} openTab={openTab} bleDiag={bleDiag} runBleDiag={runBleDiag} battery={batt} />,
     audio: <AudioScreen ui={ui} S={S} set={set} eqLocked={S.limits.eqLocked} eqInfo={eqInfo} applyEq={applyEq} eqStatus={eqStatus} eqErr={eqErr} onBack={goBackTab} openTab={openTab} />,
     musique: <MusiqueScreen ui={ui} S={S} set={set} player={player} setPlayer={setPlayer} play={play} togglePlay={togglePlay} nextTrack={nextTrack} prevTrack={prevTrack} seekBy={seekBy} seekTo={seekTo} openPlayer={openPlayer} queueAdd={queueAdd} onOpenAudio={() => openTab('audio')} />,
     touches: <TouchesScreen ui={ui} S={S} set={set} requirePin={requirePin} onBack={goBackTab} openTab={openTab} />,
