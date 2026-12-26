@@ -93,6 +93,15 @@ node tests/harness/run.js             # harnais : 9 scénarios + SMASH TEST (~97
 - **Vérifier un manifeste binaire** : les chaînes sont en UTF-16-LE — un `grep` ASCII sur
   AndroidManifest.xml passe à côté (le check neverForLocation de verify_apk.py cherchait
   l'ASCII ; corrigé pour tester les deux encodages).
+- **Comparaison d'état sensible à la casse** (0.7.23, CAUSE RACINE du blocage BLE de
+  l'utilisateur depuis 0.7.16) : ble-plx 3.x renvoie `State.PoweredOn = 'PoweredOn'`
+  (MAJUSCULES, prouvé dans index.d.ts ligne 240) alors que le code comparait
+  `'poweredOn'` (minuscules) → la porte d'état se fermait TOUJOURS : le diagnostic
+  n'a JAMAIS scanné chez lui. Prouvé par son rapport 0.7.22 : « Bluetooth du téléphone
+  : PoweredOn » ET « BLOQUÉ » dans le même rapport. Règle : comparer un état de
+  bibliothèque = toujours via normalisation (toLowerCase). Leçon : quand un rapport
+  contient une contradiction apparente (PoweredOn + BLOQUÉ), le lire MOT POUR MOT
+  avant d'empiler des correctifs.
 - **Icône adaptive NOIRE** (0.7.22) : le fond de l'icône launcher NE VIENT PAS du PNG mais de
   `app.json → android.adaptiveIcon.backgroundColor`. Un foreground transparent + `#070606`
   oublié = icône noire. Règle : fond du PNG blanc opaque ET backgroundColor `#ffffff`
@@ -108,12 +117,29 @@ node tests/harness/run.js             # harnais : 9 scénarios + SMASH TEST (~97
   résultats de scan ; (3) MIUI bride les scans dès son niveau de batterie par défaut →
   « Infos app → Batterie → Aucune restriction » ; (4) délai ~800 ms entre permissions et scan
   (Punch Through) ; (5) doublons d'appareils = historique d'appairage MIUI (dédoublonnage fait).
+- **Curseurs inertes « tout est fixé »** (0.7.24, CAUSE du retour récurrent EQ/plafond/volume
+  « jamais réglables ») : le composant `Bar` (PanResponder maison) ne mesurait sa largeur QUE
+  via `onLayout` ; sous la nouvelle architecture RN (Fabric, Xiaomi), largeur nulle ou tardive
+  → `if (!widthRef.current) return` rendait CHAQUE curseur inerte au doigt, alors que le code
+  métier (plafond, EQ) était correct. Règle : une mesure de layout a TOUJOURS un secours
+  (`measureInWindow` au toucher + rejeu du dernier appui) ; et un retour « ce n'est pas
+  réglable » répété = suspecter l'INPUT (composant), pas seulement le state.
+- **EQ affiché ≠ EQ réel** (0.7.24) : l'EQ natif est celui du téléphone
+  (`android.media.audiofx.Equalizer`, souvent 5 bandes, plage propre au matériel) — l'écran
+  affichait 6 bandes fixes et la dernière était perdue. Règle : construire l'UI sur les
+  données réelles du matériel (`getEqualizerInfo()` : centres + plage), rééchantillonner les
+  presets (`resampleGains`) et MIGRER l'état sauvegardé d'une autre longueur au chargement.
+- **Scan BLE contre-productif pour un appairé** (0.7.24, DIRECT-FIRST) : un casque appairé qui
+  streame en Bluetooth Classique cesse d'émettre en BLE → le scan ne voit RIEN alors que tout
+  va bien. Règle : pour un appareil déjà appairé, connecter DIRECTEMENT par son adresse
+  (`connectToDevice(address)`, via `bondedBluetooth()` lu AVANT toute recherche) ; le scan
+  devient le secours, pas la porte d'entrée.
 - **Le piège de vérité** : toute erreur JS fatale s'AFFICHE (overlay « ⚠️ Erreur de démarrage »
   avec stack + journal) et tout crash natif Java produit un Toast « Déclic ▸ … » + fichier
   `declic-crash.txt`. Ne jamais retirer ces instrumentation : elles transforment un échec muet
   en preuve. Demander une capture d'écran à l'utilisateur si elles apparaissent.
 
-## 6. État à la date de rédaction (0.7.22)
+## 6. État à la date de rédaction (0.7.24)
 
 - Fonctionnel et validé par l'utilisateur : démarrage sur Accueil + réouverture dernière page,
   onglet Musique, plafond réglable, batterie du casque, lecteur, pochettes, recherche, notification
@@ -124,9 +150,21 @@ node tests/harness/run.js             # harnais : 9 scénarios + SMASH TEST (~97
   partageable avec les étapes « À FAIRE SUR LE TÉLÉPHONE / SUR LE CASQUE »).
 - 0.7.22 : icône launcher fond BLANC (PNG opaque + app.json #ffffff), écran Son avec état
   EQ TOUJOURS visible, diagnostic BLE rapport partout, README racine pointant vers ce doc.
+- **0.7.23 : CAUSE RACINE du blocage BLE RÉSOLUE** (voir règle « casse » au point 5) —
+  le rapport 0.7.22 de l'utilisateur (« PoweredOn » + « BLOQUÉ » dans le même rapport) a
+  prouvé le bug de casse. ATTENDRE le retour terrain : le diagnostic va pour la première
+  fois scanner/connecter réellement chez lui. Si échec → le rapport dira l'étape exacte
+  (scan vide ? connexion directe ? lecture des services ?). Prochain chantier après BLE OK :
+  protocole constructeur via les services GATT listés par le diagnostic.
 - Chantiers suivants (accord utilisateur) : protocole constructeur (ANC/EQ/modes/gestes via
   GATT), universalité multi-casques, thème du lecteur synchronisé (notification + écran de veille),
   export/import des fichiers audio (pas seulement les chemins).
+- **0.7.24 (tout-en-un, demandé explicitement par l'utilisateur : « je veux tout, peu importe
+  le résultat »)** : (1) curseurs réparés (cause « tout est fixé », voir règle au point 5) ;
+  (2) EQ sur bandes RÉELLES du matériel + migration des gains sauvegardés ; (3) BLE = correctif
+  casse 0.7.23 + DIRECT-FIRST (appairé connecté par adresse avant tout scan) ; plafond/volume
+  inchangés (le code était correct, c'est `Bar` qui était mort). Prochaine étape terrain :
+  le rapport du diagnostic listera enfin les services GATT réels → protocole constructeur en 0.7.25.
 
 ## 7. Si vous (IA) reprenez depuis GitHub
 

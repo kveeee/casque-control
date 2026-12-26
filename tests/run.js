@@ -252,7 +252,54 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
   }
   assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
 });
-T('app.json : version 0.7.22', () => { assert.strictEqual(appJson.expo.version, '0.7.22'); });
+T('app.json : version 0.7.24', () => {
+  assert.strictEqual(appJson.expo.version, '0.7.24');
+  const pkg = JSON.parse(require('fs').readFileSync('package.json', 'utf8'));
+  assert.strictEqual(pkg.version, '0.7.24', 'package.json désynchronisé');
+});
+
+console.log('== 0.7.24 : tout-en-un (sliders fiables, EQ réel, BLE direct-first) ==');
+
+T('CAUSE RACINE « tout est fixé » : Bar ne dépend plus du seul onLayout', () => {
+  assert.ok(appSrc.includes('measureInWindow'), 'mesure de secours measureInWindow absente (curseurs inertes si onLayout = 0 sous Fabric)');
+  assert.ok(!appSrc.includes('if (p.disabled || !widthRef.current) return;'), 'sortie anticipée sur largeur inconnue encore présente (le bug « tout est fixé »)');
+  assert.ok(appSrc.includes('onPanResponderTerminationRequest: () => false'), 'le défilement vertical peut encore voler le glissement');
+  assert.ok(appSrc.includes('onPanResponderRelease: (e) => handle(e)'), 'simple appui = positionner le curseur absent');
+  assert.ok(appSrc.includes('hitSlop'), 'zone tactile non élargie');
+});
+
+T('EQ 0.7.24 : bandes RÉELLES du matériel + rééchantillonnage + migration', () => {
+  assert.ok(appSrc.includes('resampleGains'), 'helper resampleGains absent');
+  assert.ok(appSrc.includes('fmtHz'), 'libellé de fréquence réelle absent');
+  assert.ok(appSrc.includes("realBands ? realBands.map(fmtHz) : EQ_BANDS.map"), 'l écran EQ n affiche pas les bandes réelles');
+  assert.ok(appSrc.includes('Bandes réelles de ton téléphone'), 'la plage réelle n est pas annoncée à l utilisateur');
+  // migration : quand eqInfo arrive, un état d une autre longueur est rééchantillonné + borné
+  const iInfo = appSrc.indexOf('setEqInfo({ centers: info.centers');
+  const iMig = appSrc.indexOf('resampleGains(prev.eq, n)');
+  assert.ok(iInfo > 0 && iMig > iInfo, 'migration de longueur de bandes absente à l arrivée d eqInfo');
+  assert.ok(appSrc.includes('Math.min(hi, Math.max(lo, g))'), 'gains non bornés à la plage réelle du matériel');
+});
+
+T('BLE 0.7.24 : DIRECT-FIRST — bondedBluetooth AVANT le scan, connexion directe d abord', () => {
+  const iBonded = appSrc.indexOf('CasqueAudio.bondedBluetooth');
+  const iScan = appSrc.indexOf('startDeviceScan(null, { scanMode: 2 }');
+  const iDirect = appSrc.indexOf('Casque appairé détecté');
+  assert.ok(iBonded > 0 && iDirect > iBonded, 'la liste des appairés n est pas lue avant la tentative directe');
+  assert.ok(iDirect < iScan, 'le scan démarre toujours AVANT la connexion directe (ordre inversé = scan vide pendant la lecture)');
+  assert.ok(appSrc.includes('connexion DIRECTE, sans scan'), 'message direct-first absent');
+  assert.ok(appSrc.includes('repli sur le scan BLE'), 'le secours scan après échec direct absent');
+  assert.ok(appSrc.includes('tryDirectConnect(bondedCand)'), 'la tentative directe ne vise pas l appairé reconnu');
+});
+
+T('CAUSE RACINE 0.7.23 : état ble-plx comparé SANS sensibilité à la casse', () => {
+  // ble-plx 3.x renvoie 'PoweredOn' (majuscules) ; le code comparait 'poweredOn'
+  // (minuscules) -> le diagnostic se bloquait TOUJOURS avant de scanner (rapport 0.7.22).
+  assert.ok(!appSrc.includes("!== 'poweredOn'") && !appSrc.includes("=== 'poweredOn'"),
+            "comparaison d'état sensible à la casse présente (bug 0.7.16-0.7.22 réintroduit)");
+  assert.ok(appSrc.includes("toLowerCase() === 'poweredon'"),
+            'comparaison insensible à la casse absente (isOn)');
+  assert.ok(appSrc.includes('CAUSE RACINE'), 'commentaire de la cause racine absent');
+});
 T('0.7.16 : animation plus vive (150 ms, glissement 56)', () => {
   assert.ok(appSrc.includes('duration: 150'), 'durée non réduite (les slides étaient lents)');
   assert.ok(!appSrc.includes('duration: 240'), 'ancienne durée 240 encore présente');
@@ -616,7 +663,7 @@ T('Épuration APK : correctifs de ligne retirés, premières de ligne + tournant
   }
 });
 
-console.log('== 0.7.22 : icone BLANCHE + EQ toujours explicite + rapport BLE partout ==');
+console.log('== 0.7.23 : CAUSE RACINE BLE (casse PoweredOn) corrigee ==');
 
 // Decodage PNG minimal (8-bit RGBA non-entrelace) pour verifier l'icone en CI.
 function decodePng(path) {
@@ -700,7 +747,7 @@ T('Son : un EQ verrouillé est TOUJOURS expliqué et déverrouillable sur place'
 T('BLE : tentatives BORNÉES + rapport partageable même en interruption', () => {
   assert.ok(appSrc.includes('withTimeout'), 'les connexions directes ne sont pas bornées (autoConnect peut pendre indéfiniment = « ça ne ramène rien »)');
   assert.ok(appSrc.includes('12000') && appSrc.includes('10000'), 'timeouts 12 s / 10 s absents');
-  assert.ok(appSrc.includes('INTERROMPU (30 s)'), 'le garde-fou 30 s ne produit pas de rapport partageable');
+  assert.ok(appSrc.includes('INTERROMPU (60 s)'), 'le garde-fou 60 s ne produit pas de rapport partageable (0.7.24 : 30 s coupait la chaîne DIRECT-FIRST en pleine réussite)');
   assert.ok(/service de localisation\) ACTIVÉE/.test(appSrc), 'le SERVICE de localisation (Position) manque dans la checklist (Android filtre 100 % des scans sans lui)');
 });
 

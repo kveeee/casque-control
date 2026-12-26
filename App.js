@@ -105,6 +105,23 @@ const RAW_PRESETS = {
 const toDb = (v) => Math.round(((v - 50) * 12) / 50 * 10) / 10;
 const PRESETS = {};
 Object.keys(RAW_PRESETS).forEach((k) => { PRESETS[k] = RAW_PRESETS[k].map(toDb); });
+// 0.7.24 : l’EQ réel du téléphone (android.media.audiofx.Equalizer) expose ses PROPRES
+// bandes (souvent 5) et sa propre plage (ex. ±15 dB). resampleGains rééchantillonne une
+// courbe source (preset 6 bandes ou état sauvegardé d’une autre longueur) sur n bandes.
+const resampleGains = (src, n) => {
+  const s = Array.isArray(src) && src.length ? src : [0];
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const t = n === 1 ? 0 : (i / (n - 1)) * (s.length - 1);
+    const lo = Math.floor(t);
+    const hi = Math.min(s.length - 1, lo + 1);
+    const fr = t - lo;
+    out.push(Math.round((s[lo] * (1 - fr) + s[hi] * fr) * 10) / 10);
+  }
+  return out;
+};
+// 0.7.24 : libellé lisible d’une fréquence centrale réelle (ex. 60 → « 60 Hz », 2300 → « 2,3 kHz »).
+const fmtHz = (hz) => (hz >= 1000 ? (Math.round(hz / 100) / 10).toString().replace('.', ',') + ' kHz' : Math.round(hz) + ' Hz');
 
 const ACTIONS = [
   'Lecture / Pause', 'Piste suivante', 'Piste précédente', 'Assistant vocal',
@@ -224,23 +241,61 @@ function Sw({ ui, checked, onChange, disabled }) {
   );
 }
 
+// 0.7.24 CAUSE RACINE du retour « tout est fixé » (EQ, plafond, volume, quotas) : la
+// largeur ne venait QUE de onLayout — sous la nouvelle architecture RN (Fabric, Xiaomi),
+// onLayout peut arriver tard ou avec une largeur nulle, et alors `if (!widthRef.current)
+// return` rendait CHAQUE curseur totalement INERT au doigt. Correctif : mesure de secours
+// measureInWindow au moment du toucher, dernier appui rejoué une fois la largeur connue,
+// position posée aussi au relâchement (simple appui = saut), refus de céder le glissement
+// au défilement vertical, et zone tactile élargie (hitSlop) sans changer le dessin.
 function Bar({ ui, value, min, max, step, onChange, disabled, color }) {
+  const trackRef = useRef(null);
   const widthRef = useRef(0);
+  const pageXRef = useRef(0);
+  const lastEvtRef = useRef(null);
   const pan = useRef();
   pan.current = { value, min, max, step: step || 1, onChange, disabled };
+  const measure = () => {
+    try {
+      if (trackRef.current && trackRef.current.measureInWindow) {
+        trackRef.current.measureInWindow((x, y, w) => {
+          if (w > 0) {
+            pageXRef.current = x;
+            const had = widthRef.current;
+            widthRef.current = w;
+            if (!had && lastEvtRef.current) handle(lastEvtRef.current); // rejoue l’appui resté sans effet
+          }
+        });
+      }
+    } catch (e) {}
+  };
   const resp = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => !pan.current.disabled,
       onMoveShouldSetPanResponder: () => !pan.current.disabled,
       onPanResponderGrant: (e) => handle(e),
       onPanResponderMove: (e) => handle(e),
+      // 0.7.24 : un simple APPUI (sans glisser) positionne aussi le curseur.
+      onPanResponderRelease: (e) => handle(e),
+      // 0.7.24 : le défilement vertical de la page ne vole plus le glissement en cours.
+      onPanResponderTerminationRequest: () => false,
     })
   ).current;
   function handle(e) {
     const p = pan.current;
-    if (p.disabled || !widthRef.current) return;
-    const x = Math.min(Math.max(e.nativeEvent.locationX, 0), widthRef.current);
-    let v = p.min + (x / widthRef.current) * (p.max - p.min);
+    if (p.disabled) return;
+    lastEvtRef.current = e;
+    let w = widthRef.current;
+    if (!w) { measure(); w = widthRef.current; }
+    if (!w) return; // mesure en cours : l’appui sera rejoué par measure()
+    // locationX d’abord ; s’il est indisponible (cas Fabric), position absolue - bord de la piste.
+    const ne = (e && e.nativeEvent) || {};
+    let x = (typeof ne.locationX === 'number' && ne.locationX >= 0)
+      ? ne.locationX
+      : (typeof ne.pageX === 'number' ? ne.pageX - pageXRef.current : NaN);
+    if (typeof x !== 'number' || isNaN(x)) return;
+    x = Math.min(Math.max(x, 0), w);
+    let v = p.min + (x / w) * (p.max - p.min);
     v = Math.round(v / p.step) * p.step;
     v = Math.min(p.max, Math.max(p.min, v));
     v = Math.round(v * 10) / 10;
@@ -249,8 +304,10 @@ function Bar({ ui, value, min, max, step, onChange, disabled, color }) {
   const pct = ((value - min) / (max - min)) * 100;
   return (
     <View
+      ref={trackRef}
       {...resp}
-      onLayout={(e) => { widthRef.current = e.nativeEvent.layout.width; }}
+      hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}
+      onLayout={(e) => { if (e.nativeEvent.layout.width > 0) { widthRef.current = e.nativeEvent.layout.width; measure(); } }}
       style={[st.barTrack, { backgroundColor: ui.g.chip, opacity: disabled ? 0.4 : 1 }]}
     >
       <View style={[st.barFill, { backgroundColor: color || ui.a.mid, width: pct + '%' }]} />
@@ -482,13 +539,20 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
 }
 
 function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, onBack, openTab, onUnlockEq }) {
+  // 0.7.24 : bandes RÉELLES du matériel quand elles sont connues (renvoyées par
+  // getEqualizerInfo après une lecture), sinon repli honnête sur les 6 bandes virtuelles
+  // avec le bandeau « lance une lecture ». Plus de bandes inventées que le matériel n’a.
+  const realBands = eqInfo && Array.isArray(eqInfo.centers) && eqInfo.centers.length ? eqInfo.centers : null;
+  const eqMin = eqInfo ? Math.round(eqInfo.min) : -12;
+  const eqMax = eqInfo ? Math.round(eqInfo.max) : 12;
+  const bands = realBands ? realBands.map(fmtHz) : EQ_BANDS.map((b) => b + ' Hz');
   const applyPreset = (name) => {
-    set({ preset: name, eq: [...PRESETS[name]] });
+    set({ preset: name, eq: resampleGains(PRESETS[name], realBands ? realBands.length : 6) });
     if (applyEq) setTimeout(applyEq, 80);
   };
   const setBand = (i, v) => {
     const eq = [...S.eq];
-    eq[i] = v;
+    eq[i] = Math.min(eqMax, Math.max(eqMin, Math.round(v * 10) / 10));
     set({ eq, preset: 'Custom' });
     if (applyEq) setTimeout(applyEq, 80);
   };
@@ -538,15 +602,20 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, o
                 : 'Le moteur audio se vérifie… lance une lecture pour l’activer plus vite.'}
           </Text>
         </View>
-        {EQ_BANDS.map((band, i) => (
-          <View key={band} style={{ marginBottom: 10 }}>
+        {realBands ? (
+          <Text style={{ fontSize: 10, color: ui.g.sub, marginBottom: 6 }}>
+            Bandes réelles de ton téléphone : {realBands.length} — plage {eqMin} à +{eqMax} dB.
+          </Text>
+        ) : null}
+        {bands.map((label, i) => (
+          <View key={label + '-' + i} style={{ marginBottom: 10 }}>
             <View style={st.rowBetween}>
-              <Text style={{ fontSize: 11, color: ui.g.sub }}>{band} Hz</Text>
+              <Text style={{ fontSize: 11, color: ui.g.sub }}>{label}</Text>
               <Text style={{ fontSize: 11, color: ui.a.text }}>
-                {S.eq[i] > 0 ? '+' : ''}{S.eq[i]} dB
+                {(typeof S.eq[i] === 'number' && S.eq[i] > 0) ? '+' : ''}{typeof S.eq[i] === 'number' ? S.eq[i] : 0} dB
               </Text>
             </View>
-            <Bar ui={ui} min={-12} max={12} step={1} value={S.eq[i]} disabled={eqLocked}
+            <Bar ui={ui} min={eqMin} max={eqMax} step={1} value={typeof S.eq[i] === 'number' ? S.eq[i] : 0} disabled={eqLocked}
               onChange={(v) => (eqLocked ? null : setBand(i, v))} />
           </View>
         ))}
@@ -1195,7 +1264,9 @@ function TouchesScreen({ ui, S, set, requirePin, onBack, openTab }) {
 // Mis à jour À CHAQUE version — rien de simulé : 'fait' = testé en CI, 'partiel' = marche avec limites, 'a-venir' = bloqué/prévu.
 const FEAT_STATUS = [
   ['Démarrage sur Accueil', 'fait', '0.7.20 : l\'app s\'ouvre sur Accueil et rouvre la dernière page visitée'],
-  ['Diagnostic BLE (services du casque)', 'partiel', '0.7.21 : 4 leviers + tentatives BORNÉES (12 s / 10 s), scan LOW_LATENCY (le défaut ble-plx = LOW_POWER, bridé par MIUI), annulation propre avant retry, détection du service Position avec VERDICT (cause n°1 des scans vides) et rapport partageable même en interruption (veille MIUI) — scan SANS neverForLocation (ce drapeau filtre des annonces BLE sur Xiaomi), double connexion directe (autoConnect puis directe), batterie « Aucune restriction » dans la checklist. Si la connexion réussit, on lit les services = réglages fabricant débloqués'],
+  ['Diagnostic BLE (services du casque)', 'partiel', '0.7.24 DIRECT-FIRST : le casque APPAIRÉ streame en Bluetooth Classique et cesse d’émettre en BLE — le scan pouvait ne rien voir alors que tout allait bien. Le diagnostic lit d’abord la liste des appareils appairés, connecte DIRECTEMENT le casque reconnu par son adresse (sans scan), et ne lance le scan 15 s qu’en secours. + correctif 0.7.23 (état « PoweredOn » de ble-plx 3.x comparé SANS sensibilité à la casse : le diagnostic se bloquait TOUJOURS avant de scanner) + leviers 0.7.21-0.7.22 (scan LOW_LATENCY, tentatives bornées, détection Position, rapport partageable sur TOUTES les sorties). Si la connexion réussit, on lit les services = réglages fabricant débloqués'],
+  ['Curseurs réglables (EQ, plafond, volume, quotas)', 'fait', '0.7.24 : CAUSE RACINE du « tout est fixé » corrigée — la largeur du curseur ne venait QUE de onLayout (nulle ou tardive sous la nouvelle architecture RN) : chaque curseur était inerte au doigt. Mesure de secours au toucher, appui simple = positionner, glissement protégé du défilement, zone tactile élargie'],
+  ['Égaliseur sur bandes réelles du téléphone', 'fait', '0.7.24 : l’écran affiche les VRAIES bandes et la VRAIE plage du matériel (souvent 5 bandes, ex. ±15 dB) au lieu de 6 bandes fixes dont une perdue ; presets rééchantillonnés sur les bandes réelles ; gains sauvegardés migrés automatiquement. L’EQ agit sur le son lu par Déclic pendant une lecture'],
   ['Permissions BLE, Xiaomi inclus', 'fait', '0.7.7 : Localisation fine demandée aussi (sinon MIUI bloque le scan)'],
   ['Lecteur local (import, lecture, ±5 s)', 'fait', 'Boutons ±5 s dans le lecteur + barre de progression tactile ; erreurs de lecture affichées'],
   ['Pochettes (galerie + Internet)', 'fait', '0.7.18 : recherche Internet ACTIVÉE par défaut (le nom du morceau va à iTunes) + message visible quand rien n’est trouvé'],
@@ -1721,22 +1792,30 @@ function AppComponent() {
       try { if (bleManagerRef.current) bleManagerRef.current.stopDeviceScan(); } catch (e) {}
       // 0.7.21 (veille ble-plx) : une connexion pendante non annulée laisse l'appareil en limbo.
       try { if (triedAddress && bleManagerRef.current) bleManagerRef.current.cancelDeviceConnection(triedAddress).catch(() => {}); } catch (e) {}
-      step('⏱ Interrompu après 30 s sans réponse.');
-      finish('INTERROMPU (30 s)', locOff ? ['CAUSE PROBABLE : service Position du téléphone DÉSACTIVÉ (bloque 100 % des scans BLE).'] : []);
-    }, 30000);
+      // 0.7.24 : garde-fou porté de 30 s à 60 s — la chaîne DIRECT-FIRST (directe 12 s +
+      // annulation 3 s + directe 10 s, PUIS scan 15 s, PUIS seconde tentative directe) a
+      // besoin de ce temps ; couper à 30 s interrompait un diagnostic EN TRAIN de réussir.
+      step('⏱ Interrompu après 60 s sans réponse.');
+      finish('INTERROMPU (60 s)', locOff ? ['CAUSE PROBABLE : service Position du téléphone DÉSACTIVÉ (bloque 100 % des scans BLE).'] : []);
+    }, 60000);
     if (!bleManagerRef.current) bleManagerRef.current = new BleManagerClass();
     const mgr = bleManagerRef.current;
     try {
       const stt = await mgr.state();
       diag.bt = stt;
-      if (stt !== 'poweredOn') {
-        // MIUI signale parfois poweredOff juste après l'activation : on retente une fois.
+      // 0.7.23 CAUSE RACINE (prouvee par le rapport 0.7.22 de l'utilisateur : le rapport
+      // disait "Bluetooth : PoweredOn" ET "BLOQUÉ" en même temps) : ble-plx 3.x renvoie
+      // 'PoweredOn' (MAJUSCULES) et le code comparait a 'poweredOn' (minuscules) -> la
+      // porte se fermait TOUJOURS, le diagnostic n'a JAMAIS scanne chez lui.
+      const isOn = (v) => String(v || '').toLowerCase() === 'poweredon';
+      if (!isOn(stt)) {
+        // MIUI signale parfois un etat faux juste apres l'activation : on retente une fois.
         await new Promise((r) => setTimeout(r, 1500));
         const stt2 = await mgr.state().catch(() => stt);
         diag.bt = stt2;
-        if (stt2 !== 'poweredOn') {
-          step('Le Bluetooth du TÉLÉPHONE est ' + stt2 + '.');
-          finish('BLOQUÉ — Bluetooth du téléphone : ' + stt2, [
+        if (!isOn(stt2)) {
+          step('Le Bluetooth du TÉLÉPHONE est signalé ' + stt2 + '.');
+          finish('BLOQUÉ — Bluetooth du téléphone signalé : ' + stt2, [
             'À FAIRE SUR LE TÉLÉPHONE : réglages rapides → active le Bluetooth (icône bleue),',
             'et active AUSSI « Position » (la localisation). Puis relance le diagnostic.',
           ]);
@@ -1760,16 +1839,16 @@ function AppComponent() {
       // 0.7.18 CONTORNEMENT DU SCAN (retour utilisateur : le scan ne voit RIEN sur son Xiaomi) :
       // si le scan échoue, on se connecte DIRECTEMENT à un appareil déjà APPAIRÉ par son adresse
       // MAC — pas de scan, pas de Localisation, rien à accorder à MIUI.
-      const tryDirectConnect = async () => {
+      const tryDirectConnect = async (candPre) => {
         try {
           if (!bonded.length) return null;
           const tgt = (deviceName || '').toLowerCase();
-          const cand = bonded.find((b) => {
+          const cand = candPre || bonded.find((b) => {
             const n = (b.name || '').toLowerCase();
             return n.includes('oraimo') || n.includes('openloop') || (!!tgt && n.includes(tgt));
           }) || bonded[0];
           if (!cand || !cand.address) return null;
-          step('Scan sans résultat → connexion DIRECTE à « ' + (cand.name || '?') + ' » (appairé, sans scan)…');
+          step('Connexion DIRECTE à « ' + (cand.name || '?') + ' » (appairé, sans scan)…');
           // 0.7.20+0.7.21 (veille doc ble-plx) : autoConnect:true attend que le casque émette
           // à nouveau, SANS TIMEOUT (l'appel peut pendre indéfiniment si le casque streame en
           // audio classique). 0.7.21 : chaque tentative est BORNÉE, et l'étape est affichée.
@@ -1788,8 +1867,27 @@ function AppComponent() {
           }
         } catch (e) { return null; }
       };
-      let found = null; let fromScan = false;
-      try {
+      // 0.7.24 DIRECT-FIRST (retour terrain + analyse) : le casque APPAIRÉ streame en
+      // Bluetooth Classique et cesse alors d’émettre en BLE — le scan peut ne RIEN voir
+      // alors que tout va bien. On tente d’abord la connexion DIRECTE à l’appairé par son
+      // adresse (déjà en mémoire d’Android, pas de scan, pas de Localisation) ; le scan
+      // 15 s ne reste que le SECOURS. bondedBluetooth est désormais interrogé AVANT
+      // toute recherche — ce qui corrige aussi « Appareils appairés : aucun » du rapport.
+      let found = null; let fromScan = false; let directHow = '';
+      const bondedCand = bonded.find((b) => {
+        const n = (b.name || '').toLowerCase();
+        return n.includes('oraimo') || n.includes('openloop') || (!!deviceName && n.includes((deviceName || '').toLowerCase()));
+      }) || null;
+      if (bondedCand && bondedCand.address) {
+        step('Casque appairé détecté (« ' + (bondedCand.name || '?') + ' ») → connexion DIRECTE, sans scan…');
+        setBleDiag((s) => ({ ...s, log: lastSteps() }));
+        const direct = await tryDirectConnect(bondedCand);
+        if (direct) { found = direct.dev; directHow = direct.how; }
+        else step('Connexion directe sans succès → repli sur le scan BLE (15 s max)…');
+      } else {
+        step('Aucun casque appairé reconnu → scan BLE (15 s max)…');
+      }
+      if (!found) try {
         found = await new Promise((resolve, reject) => {
           const timer = setTimeout(() => {
             try { mgr.stopDeviceScan(); } catch (e) {}
@@ -1821,7 +1919,7 @@ function AppComponent() {
         if (!direct) throw scanErr; // le message liste les appareils vus + la checklist MIUI
         found = direct.dev;
       }
-      step('Connexion à ' + (found.name || 'casque') + '… ' + (fromScan ? '(trouvé par le scan BLE)' : '(connexion DIRECTE à l’appairé — scan contourné)'));
+      step('Connexion à ' + (found.name || 'casque') + '… ' + (fromScan ? '(trouvé par le scan BLE)' : '(' + (directHow || 'connexion DIRECTE à l’appairé') + ')'));
       setBleDiag((s) => ({ ...s, log: lastSteps() }));
       // 0.7.21 : la connexion post-scan est BORNÉE elle aussi (10 s) - un connect() qui
       // pend jusqu'au hardStop 30 s faisait perdre 20 s de diagnostic inutilement.
@@ -2284,17 +2382,8 @@ function AppComponent() {
   // --- Egaliseur reel (module natif patche de react-native-track-player) ---
   const TNM = NativeModules && NativeModules.TrackPlayer ? NativeModules.TrackPlayer : null;
   const currentEqGains = useCallback(() => {
-    const src2 = S.eq || [0, 0, 0, 0, 0, 0];
     const n = eqInfo && eqInfo.centers && eqInfo.centers.length ? eqInfo.centers.length : 6;
-    const out = [];
-    for (let i = 0; i < n; i++) {
-      const t = n === 1 ? 0 : (i / (n - 1)) * (src2.length - 1);
-      const lo = Math.floor(t);
-      const hi = Math.min(src2.length - 1, lo + 1);
-      const fr = t - lo;
-      out.push(Math.round(src2[lo] * (1 - fr) + src2[hi] * fr));
-    }
-    return out;
+    return resampleGains(S.eq, n);
   }, [S.eq, eqInfo]);
 
   const applyEq = useCallback(() => {
@@ -2316,7 +2405,21 @@ function AppComponent() {
     const tryFetch = (n) => {
       if (!alive) return;
       TNM.getEqualizerInfo()
-        .then((info) => { if (alive && info && info.centers) { setEqInfo({ centers: info.centers, min: info.min / 100, max: info.max / 100 }); setEqStatus('actif'); } })
+        .then((info) => {
+          if (!alive || !info || !Array.isArray(info.centers) || !info.centers.length) return;
+          setEqInfo({ centers: info.centers, min: info.min / 100, max: info.max / 100 });
+          setEqStatus('actif');
+          // 0.7.24 migration : l’état sauvegardé peut venir d’une autre longueur de bandes
+          // (6 virtuelles avant 0.7.24, ou un autre appareil) — rééchantillonnage + bornage
+          // sur la plage réelle. Le contrôle « same » empêche toute boucle de réécriture.
+          setS((prev) => {
+            const n = info.centers.length;
+            const lo = info.min / 100, hi = info.max / 100;
+            const eq = resampleGains(prev.eq, n).map((g) => Math.min(hi, Math.max(lo, g)));
+            const same = Array.isArray(prev.eq) && prev.eq.length === n && prev.eq.every((v, i) => v === eq[i]);
+            return same ? prev : { ...prev, eq };
+          });
+        })
         .catch(() => { if (alive && n < 4) setTimeout(() => tryFetch(n + 1), 1500); else if (alive) { setEqStatus('indisponible'); setEqErr('Pas de réponse du moteur audio après 4 essais'); } });
     };
     tryFetch(0);
