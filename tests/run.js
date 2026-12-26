@@ -252,7 +252,7 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
   }
   assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
 });
-T('app.json : version 0.7.21', () => { assert.strictEqual(appJson.expo.version, '0.7.21'); });
+T('app.json : version 0.7.22', () => { assert.strictEqual(appJson.expo.version, '0.7.22'); });
 T('0.7.16 : animation plus vive (150 ms, glissement 56)', () => {
   assert.ok(appSrc.includes('duration: 150'), 'durée non réduite (les slides étaient lents)');
   assert.ok(!appSrc.includes('duration: 240'), 'ancienne durée 240 encore présente');
@@ -507,11 +507,13 @@ T('Notification : changement de thème ré-émet les options COMPLÈTES (pas seu
 });
 
 T('Diagnostic BLE : le rapport d’ÉCHEC est partageable (blocage MIUI)', () => {
-  const iCatch = appSrc.indexOf('const failReport');
-  assert.ok(iCatch > 0, 'rapport d’échec absent du catch');
-  const seg = appSrc.slice(iCatch, iCatch + 400);
-  assert.ok(seg.includes('report: failReport'), 'le catch ne stocke pas failReport dans report');
-  assert.ok(seg.includes('Casque attendu'), 'rapport d’échec sans contexte (casque attendu)');
+  // 0.7.22 : le helper unique finish() construit le rapport pour TOUTES les sorties.
+  const iFinish = appSrc.indexOf('const finish = (titre, extra)');
+  assert.ok(iFinish > 0, 'helper finish() absent (chaque sortie doit mettre un rapport)');
+  const seg = appSrc.slice(iFinish, iFinish + 700);
+  assert.ok(seg.includes('Casque attendu'), 'rapport sans contexte (casque attendu)');
+  assert.ok(seg.includes('Service Position'), 'rapport sans l’état du service Position');
+  assert.ok(seg.includes('Appareils BLE'), 'rapport sans la liste des appareils BLE vus');
 });
 
 T('BLE : contournement du scan — connexion directe à l’appairé', () => {
@@ -614,7 +616,7 @@ T('Épuration APK : correctifs de ligne retirés, premières de ligne + tournant
   }
 });
 
-console.log('== 0.7.21 : EQ jamais fige sans explication + BLE borne + icone verrouillee ==');
+console.log('== 0.7.22 : icone BLANCHE + EQ toujours explicite + rapport BLE partout ==');
 
 // Decodage PNG minimal (8-bit RGBA non-entrelace) pour verifier l'icone en CI.
 function decodePng(path) {
@@ -667,10 +669,11 @@ function logoStats(png) {
   return { x0, x1, y0, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, size: Math.max(x1 - x0, y1 - y0) };
 }
 
-T('Icône adaptive : fond TRANSPARENT, logo centré et proportionné (zone sûre Android)', () => {
+T('Icône adaptive : fond BLANC opaque, logo centré et proportionné (retour 0.7.22 : fond noir refusé)', () => {
   const png = decodePng('adaptive-icon.png');
-  const cornerA = png.data[3];
-  assert.strictEqual(cornerA, 0, 'le fond de adaptive-icon.png doit être TRANSPARENT (sinon le masque Android rogne un carré plein = icône grossière)');
+  const [cr, cg, cb, ca] = [png.data[0], png.data[1], png.data[2], png.data[3]];
+  assert.ok(cr === 255 && cg === 255 && cb === 255 && ca === 255, 'le fond de adaptive-icon.png doit être BLANC OPAQUE (reçu ' + [cr, cg, cb, ca].join(',') + ') — retour utilisateur : fond noir interdit');
+  assert.strictEqual(appJson.expo.android.adaptiveIcon.backgroundColor, '#ffffff', 'app.json adaptiveIcon.backgroundColor doit être #ffffff (le launcher compose le foreground sur CE fond)');
   const st = logoStats(png);
   assert.ok(Math.abs(st.cx - 512) <= 8 && Math.abs(st.cy - 512) <= 8, 'logo PAS centré : centre (' + st.cx + ',' + st.cy + ') au lieu de (512,512)');
   const frac = st.size / 1024;
@@ -690,6 +693,8 @@ T('Son : un EQ verrouillé est TOUJOURS expliqué et déverrouillable sur place'
   assert.ok(appSrc.includes('Déverrouiller maintenant'), 'bouton de déverrouillage direct absent');
   assert.ok(appSrc.includes('onUnlockEq'), 'prop onUnlockEq non branchée sur AudioScreen');
   assert.ok(appSrc.includes('LANCE UNE LECTURE'), 'conseil « lance une lecture » absent quand le lecteur n\'est pas prêt');
+  assert.ok(appSrc.includes('Égaliseur ACTIF'), 'état EQ « actif » non affiché (retour 0.7.22 : un écran de réglage montre TOUJOURS son état)');
+  assert.ok(appSrc.includes('Vérification du moteur audio'), 'état EQ « vérification » non affiché (l\'écran ne doit jamais être muet)');
 });
 
 T('BLE : tentatives BORNÉES + rapport partageable même en interruption', () => {
@@ -708,6 +713,12 @@ T('BLE 0.7.21 : scan LOW_LATENCY + annulation avant retry + détection du servic
   assert.ok(kt.includes('isLocationEnabled'), 'isLocationEnabled absent du module natif (la détection doit être côté Kotlin)');
   assert.ok(kt.includes('lm.isLocationEnabled'), 'lecture de LocationManager.isLocationEnabled absente');
   assert.ok(/connexion \(post-scan\)/.test(appSrc), 'la connexion post-scan (found.connect()) est illimitée');
+  // 0.7.22 : TOUTES les sorties produisent un rapport (retour : « il n'y a pas de rapport »)
+  assert.ok(appSrc.includes("finish('BLOQUÉ — autorisations incomplètes'"), 'sortie autorisations refusées SANS rapport');
+  assert.ok(appSrc.includes("finish('BLOQUÉ — Bluetooth du téléphone"), 'sortie Bluetooth coupé SANS rapport');
+  assert.ok(appSrc.includes("finish('ÉCHEC'"), 'sortie échec SANS rapport');
+  assert.ok(appSrc.includes('À FAIRE SUR LE TÉLÉPHONE'), 'les messages ne disent pas SUR QUEL APPAREIL agir');
+  assert.ok(appSrc.includes('À FAIRE SUR LE CASQUE'), 'le volet casque manque dans les conseils');
 });
 
 console.log(process.exitCode ? '\nECHEC : tests en echec' : '\nSUCCES : ' + passed + ' tests');

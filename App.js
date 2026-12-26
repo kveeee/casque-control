@@ -524,9 +524,20 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, o
         </View>
         <ToggleRow ui={ui} label="Activer l'égaliseur" desc="S'applique au son lu par Déclic (moteur audio natif)"
           value={S.eqOn} onChange={(v) => set({ eqOn: v })} />
-        {eqStatus === 'indisponible' ? (
-          <Text style={{ fontSize: 11, color: ui.g.sub, lineHeight: 16, marginTop: 6 }}>L’égaliseur n’a pas pu s’activer ici {eqErr && /initial|not ready|not a function|pas de réponse/i.test(eqErr) ? '— le lecteur audio n’était pas encore prêt : LANCE UNE LECTURE, puis bouge une barre, il s’activera. ' : ''}Il agit sur le son lu par Déclic (téléphone), pas sur le casque. Le son reste lu normalement.</Text>
-        ) : null}
+        {/* 0.7.22 (retour : « rien de ce dont tu parles ») : l'état de l'EQ est TOUJOURS
+            affiché — avant, quand tout marchait ou rien ne tournait, l'écran ne disait RIEN. */}
+        <View style={{ backgroundColor: eqStatus === 'actif' ? '#12321c' : '#2b2416', borderRadius: 12, padding: 10, marginVertical: 8 }}>
+          <Text style={{ fontSize: 12, color: eqStatus === 'actif' ? '#9fe8b8' : '#ffd27d', fontWeight: '700' }}>
+            {eqStatus === 'actif' ? '✓ Égaliseur ACTIF' : eqStatus === 'indisponible' ? '⚠ Égaliseur pas encore actif' : '… Vérification du moteur audio'}
+          </Text>
+          <Text style={{ fontSize: 11, color: ui.g.sub, lineHeight: 16, marginTop: 4 }}>
+            {eqStatus === 'actif'
+              ? 'Bouge une barre PENDANT UNE LECTURE de musique : tu entends la différence tout de suite. L’EQ agit sur le son lu par Déclic, pas sur le volume du casque.'
+              : eqStatus === 'indisponible'
+                ? 'L’égaliseur agit sur le son lu par Déclic (téléphone). ' + (eqErr && /initial|not ready|not a function|pas de réponse/i.test(eqErr) ? 'Le lecteur n’était pas encore prêt : LANCE UNE LECTURE, puis bouge une barre, il s’activera.' : 'Détail : ' + (eqErr || 'moteur audio non accessible') + '. Lance une lecture puis réessaie.')
+                : 'Le moteur audio se vérifie… lance une lecture pour l’activer plus vite.'}
+          </Text>
+        </View>
         {EQ_BANDS.map((band, i) => (
           <View key={band} style={{ marginBottom: 10 }}>
             <View style={st.rowBetween}>
@@ -1638,7 +1649,28 @@ function AppComponent() {
   const [bleDiag, setBleDiag] = useState({ busy: false, log: '', services: null, battery: null, report: null });
   const bleManagerRef = useRef(null);
   const runBleDiag = useCallback(async () => {
-    if (!BleManagerClass) { setBleDiag({ busy: false, log: 'Module BLE absent de ce build.', services: null, battery: null, report: null }); return; }
+    // 0.7.22 (retour : « il n'y a pas de rapport ») : TOUTES les sorties du diagnostic
+    // produisent un rapport partageable — avant, les sorties anticipées (autorisations
+    // refusées, Bluetooth coupé) ne mettaient AUCUN rapport. Chaque message dit aussi
+    // exactement OÙ régler : SUR LE TÉLÉPHONE ou SUR LE CASQUE.
+    const diag = { steps: [], bt: '?', loc: '?', seen: [], bonded: [] };
+    let ended = false;
+    const lastSteps = () => diag.steps.slice(-2).join('\n');
+    const step = (t) => { diag.steps.push(t); setBleDiag((s) => ({ ...s, log: lastSteps() })); };
+    const finish = (titre, extra) => {
+      ended = true;
+      const rep = ['Diagnostic BLE Déclic — ' + titre,
+        'Heure : ' + new Date().toISOString(),
+        'Bluetooth du téléphone : ' + diag.bt,
+        'Service Position du téléphone : ' + diag.loc,
+        'Casque attendu : ' + (deviceName || '?'),
+        'Appareils appairés sur le téléphone : ' + (diag.bonded.length ? diag.bonded.join(', ') : 'aucun'),
+        'Appareils BLE détectés autour : ' + (diag.seen.length ? diag.seen.slice(0, 12).join(', ') : 'aucun'),
+        'Journal : ' + diag.steps.join(' | ')].concat(extra || []).join('\n');
+      setBleDiag((s) => ({ ...s, busy: false, report: rep, log: lastSteps() }));
+      return rep;
+    };
+    if (!BleManagerClass) { step('Module BLE absent de ce build.'); finish('IMPOSSIBLE — module BLE absent'); return; }
     if (PermissionsAndroid) {
       try {
         const perms = [PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT, PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN];
@@ -1646,12 +1678,17 @@ function AppComponent() {
         if (PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION) perms.push(PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION);
         const results = [];
         for (const pp of perms) {
-          const r = await PermissionsAndroid.request(pp, { title: 'Bluetooth', message: 'D\u00e9clic analyse ton casque pour d\u00e9couvrir ses fonctions.', buttonPositive: 'OK' });
+          const r = await PermissionsAndroid.request(pp, { title: 'Bluetooth', message: 'Déclic analyse ton casque pour découvrir ses fonctions.', buttonPositive: 'OK' });
           results.push(r);
         }
         if (results.some((r) => r !== 'granted')) {
-          setBleDiag({ busy: false, log: 'Autorisations incomplètes — sur Xiaomi, il faut aussi la Localisation, sinon le scan ne voit aucun appareil.', services: null, battery: null, report: null });
-          Alert.alert('Autorisations incomplètes', 'Autorise pour Déclic : Bluetooth (Appareils à proximité) ET Localisation. Sur Xiaomi, sans Localisation le scan BLE ne découvre rien.', [
+          step('AUTORISATIONS REFUSÉES pour Déclic.');
+          finish('BLOQUÉ — autorisations incomplètes', [
+            'À FAIRE SUR LE TÉLÉPHONE : Réglages → Applications → Déclic → Autorisations :',
+            'activer « Appareils à proximité » (Bluetooth) ET « Position/Localisation ».',
+            'Sur Xiaomi, sans la Position accordée à Déclic, le scan BLE ne renvoie RIEN.',
+          ]);
+          Alert.alert('Autorisations incomplètes', 'SUR TON TÉLÉPHONE : Réglages → Applications → Déclic → Autorisations → active « Appareils à proximité » ET « Position ». Sans la Position, le scan BLE ne trouve rien sur Xiaomi.', [
             { text: 'Plus tard', style: 'cancel' },
             { text: 'Ouvrir les réglages', onPress: () => { try { Linking.openSettings(); } catch (e) {} } },
           ]);
@@ -1659,65 +1696,72 @@ function AppComponent() {
         }
       } catch (e) {}
     }
-    setBleDiag({ busy: true, log: 'Bluetooth\u2026', services: null, battery: null, report: null });
+    diag.steps.push('Autorisations : accordées');
+    setBleDiag({ busy: true, log: 'Bluetooth…', services: null, battery: null, report: null });
     // 0.7.20 (veille : Punch Through — « some Xiaomi devices need a short delay between
     // checking permissions and starting a scan to avoid silent failures ») :
     // pause de 800 ms entre l'octroi des permissions et le lancement du scan.
     await new Promise((r) => setTimeout(r, 800));
-    // 0.7.21 (veille AOSP : "If the user disables location scanning... the app won't receive
-    // any BLE scanning results") : on DETECTE l'etat du service Position au lieu de le lister
-    // dans une checklist - le diagnostic affiche alors un VERDICT, pas une liste generique.
+    // 0.7.21 (veille AOSP : « If the user disables location scanning... the app won't receive
+    // any BLE scanning results ») : on DETECTE l'état du service Position au lieu de le lister
+    // dans une checklist — le diagnostic affiche alors un VERDICT, pas une liste générique.
     let locOff = false;
     try {
       if (CasqueAudio && CasqueAudio.isLocationEnabled) locOff = (await CasqueAudio.isLocationEnabled()) === false;
     } catch (e) {}
+    diag.loc = locOff ? 'DÉSACTIVÉ — CAUSE N°1 DES SCANS VIDES' : 'actif';
     const locVerdict = locOff
-      ? '⚠️ CAUSE TROUVÉE : le SERVICE Position du téléphone est DÉSACTIVÉ - Android bloque alors 100 % des résultats de scan BLE, même avec toutes les autorisations. Active « Position » dans les réglages rapides et relance le diagnostic.\n'
+      ? '⚠️ CAUSE TROUVÉE : le SERVICE Position du téléphone est DÉSACTIVÉ - Android bloque alors 100 % des résultats de scan BLE, même avec toutes les autorisations. SUR TON TÉLÉPHONE : réglages rapides → active « Position », puis relance le diagnostic.\n'
       : '';
     // 0.7.16 : le diagnostic ne peut JAMAIS rester bloqué sans réponse — garde-fou 30 s.
-    // 0.7.21 : a l'interruption, le RESULTAT reste partageable (avant : report null = pas de
-    // bouton Partager = « cça ne ramène rien » pour l'utilisateur) + on arrete le scan.
+    // 0.7.21 : à l'interruption, le RÉSULTAT reste partageable + on arrête scan/connexion.
     let triedAddress = null; // 0.7.21 : adresse de la connexion pendante (annulable au hardStop)
     const hardStop = setTimeout(() => {
+      if (ended) return;
       try { if (bleManagerRef.current) bleManagerRef.current.stopDeviceScan(); } catch (e) {}
-      // 0.7.21 (veille ble-plx) : une connexion pendante non annulee laisse l'appareil en limbo.
+      // 0.7.21 (veille ble-plx) : une connexion pendante non annulée laisse l'appareil en limbo.
       try { if (triedAddress && bleManagerRef.current) bleManagerRef.current.cancelDeviceConnection(triedAddress).catch(() => {}); } catch (e) {}
-      setBleDiag((s) => {
-        if (!s.busy) return s;
-        const rep = 'Diagnostic BLE D\u00e9clic \u2014 INTERROMPU (30 s)\nHeure : ' + new Date().toISOString()
-          + (locOff ? '\nCAUSE PROBABLE : service Position du t\u00e9l\u00e9phone D\u00c9SACTIV\u00c9 (bloque 100 % des scans BLE).' : '')
-          + '\nCasque attendu : ' + (deviceName || '?') + '\nJournal : ' + (s.log || '');
-        return { ...s, busy: false, report: rep, log: (s.log || '') + '\n\n\u23f1 Interrompu apr\u00e8s 30 s sans r\u00e9ponse \u2014 partage le r\u00e9sultat ci-dessous.' };
-      });
+      step('⏱ Interrompu après 30 s sans réponse.');
+      finish('INTERROMPU (30 s)', locOff ? ['CAUSE PROBABLE : service Position du téléphone DÉSACTIVÉ (bloque 100 % des scans BLE).'] : []);
     }, 30000);
     if (!bleManagerRef.current) bleManagerRef.current = new BleManagerClass();
     const mgr = bleManagerRef.current;
     try {
       const stt = await mgr.state();
+      diag.bt = stt;
       if (stt !== 'poweredOn') {
         // MIUI signale parfois poweredOff juste après l'activation : on retente une fois.
         await new Promise((r) => setTimeout(r, 1500));
         const stt2 = await mgr.state().catch(() => stt);
+        diag.bt = stt2;
         if (stt2 !== 'poweredOn') {
-          setBleDiag({ busy: false, log: 'Le Bluetooth du TÉLÉPHONE est ' + stt2 + ' — active-le dans les réglages rapides (pas seulement le casque). Sur Xiaomi, la Localisation doit aussi être active.', services: null, battery: null, report: null });
+          step('Le Bluetooth du TÉLÉPHONE est ' + stt2 + '.');
+          finish('BLOQUÉ — Bluetooth du téléphone : ' + stt2, [
+            'À FAIRE SUR LE TÉLÉPHONE : réglages rapides → active le Bluetooth (icône bleue),',
+            'et active AUSSI « Position » (la localisation). Puis relance le diagnostic.',
+          ]);
           return;
         }
       }
-      setBleDiag((s) => ({ ...s, log: 'Recherche du casque en BLE (15 s max)\u2026' }));
+      // Liste des appareils déjà appairés (utile au rapport ET à la connexion directe).
+      let bonded = [];
+      try {
+        if (CasqueAudio && CasqueAudio.bondedBluetooth) bonded = (await CasqueAudio.bondedBluetooth()) || [];
+      } catch (e) {}
+      diag.bonded = bonded.map((b) => b.name || b.address).slice(0, 8);
+      step('Bluetooth : actif. Recherche du casque en BLE (15 s max)…');
       const target = (deviceName || 'oraimo').toLowerCase();
       const seen = new Map();
+      // 0.7.21 : avecTimeout partagé (post-scan + direct) - chaque appel réseau BLE est BORNÉ.
+      const withTimeout = (p, ms, tag) => Promise.race([
+        p,
+        new Promise((_, rej) => setTimeout(() => rej(new Error(tag + ' : pas de réponse en ' + Math.round(ms / 1000) + ' s')), ms)),
+      ]);
       // 0.7.18 CONTORNEMENT DU SCAN (retour utilisateur : le scan ne voit RIEN sur son Xiaomi) :
       // si le scan échoue, on se connecte DIRECTEMENT à un appareil déjà APPAIRÉ par son adresse
       // MAC — pas de scan, pas de Localisation, rien à accorder à MIUI.
-      // 0.7.21 : avecTimeout partage (post-scan + direct) - chaque appel reseau BLE est BORNE.
-      const withTimeout = (p, ms, tag) => Promise.race([
-        p,
-        new Promise((_, rej) => setTimeout(() => rej(new Error(tag + ' : pas de r\u00e9ponse en ' + Math.round(ms / 1000) + ' s')), ms)),
-      ]);
       const tryDirectConnect = async () => {
         try {
-          if (!CasqueAudio || !CasqueAudio.bondedBluetooth) return null;
-          const bonded = (await CasqueAudio.bondedBluetooth()) || [];
           if (!bonded.length) return null;
           const tgt = (deviceName || '').toLowerCase();
           const cand = bonded.find((b) => {
@@ -1725,31 +1769,36 @@ function AppComponent() {
             return n.includes('oraimo') || n.includes('openloop') || (!!tgt && n.includes(tgt));
           }) || bonded[0];
           if (!cand || !cand.address) return null;
-          setBleDiag((s) => ({ ...s, log: 'Scan sans résultat — tentative de connexion DIRECTE à « ' + (cand.name || '?') + ' » (déjà appairé, sans scan)…' }));
+          step('Scan sans résultat → connexion DIRECTE à « ' + (cand.name || '?') + ' » (appairé, sans scan)…');
           // 0.7.20+0.7.21 (veille doc ble-plx) : autoConnect:true attend que le casque émette
           // à nouveau, SANS TIMEOUT (l'appel peut pendre indéfiniment si le casque streame en
           // audio classique). 0.7.21 : chaque tentative est BORNÉE, et l'étape est affichée.
           triedAddress = cand.address;
           try {
             const dev = await withTimeout(mgr.connectToDevice(cand.address, { autoConnect: true }), 12000, 'autoConnect');
-            return { dev, how: 'connexion directe \u00e0 l\u2019appair\u00e9 (autoConnect)' };
+            return { dev, how: 'connexion directe à l’appairé (autoConnect)' };
           } catch (e1) {
-            // 0.7.21 (veille ble-plx #271 / #1288) : une tentative pendante jamais annulee
-            // fait echouer la suivante (DeviceAlreadyConnected / GATT en limbo) -> on ANNULE
+            // 0.7.21 (veille ble-plx #271 / #1288) : une tentative pendante jamais annulée
+            // fait échouer la suivante (DeviceAlreadyConnected / GATT en limbo) -> on ANNULE
             // proprement AVANT de retenter en mode direct.
             try { await withTimeout(mgr.cancelDeviceConnection(cand.address), 3000, 'annulation').catch(() => {}); } catch (e) {}
-            setBleDiag((s) => ({ ...s, log: (s.log || '') + '\n1\u02b3ᵉ tentative sans succ\u00e8s (' + String((e1 && e1.message) || e1).slice(0, 70) + ') \u2014 2\u1d49 mode (direct)\u2026' }));
+            step('1ʳᵉ tentative sans succès (' + String((e1 && e1.message) || e1).slice(0, 70) + ') — 2ᵈ mode (direct)…');
             const dev2 = await withTimeout(mgr.connectToDevice(cand.address, { autoConnect: false }), 10000, 'connexion directe');
-            return { dev: dev2, how: 'connexion directe \u00e0 l\u2019appair\u00e9 (directe)' };
+            return { dev: dev2, how: 'connexion directe à l’appairé (directe)' };
           }
         } catch (e) { return null; }
       };
       let found = null; let fromScan = false;
       try {
         found = await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => { try { mgr.stopDeviceScan(); } catch (e) {} reject(new Error((locVerdict ? locVerdict + '\n' : '') + 'Casque introuvable en BLE (recherche : oraimo / openloop / ' + (deviceName || '?') + '). Appareils BLE vus autour de toi : ' + ([...seen.keys()].slice(0, 12).join(', ') || 'AUCUN — checklist MIUI : 1) POSITION (le service de localisation) ACTIVÉE dans les réglages rapides — sans ce SERVICE, Android filtre 100 % des résultats de scan BLE même avec toutes les autorisations, 2) Localisation autorisée pour Déclic avec « Localisation précise » (Android 12+), 3) Batterie → Déclic → « Aucune restriction » (Infos app → Batterie — MIUI bride les scans dès son niveau par défaut), 4) Bluetooth coupé/recoupé, 5) casque en mode appairage. Déclic tente ensuite une CONNEXION DIRECTE aux appareils déjà appairés.'))); }, 15000);
-          // 0.7.21 (veille : ble-plx Android = ScanSettings.LOW_POWER par defaut, le mode
-          // que MIUI bride en priorite) -> scanMode 2 = LOW_LATENCY pour la fenetre de 15 s.
+          const timer = setTimeout(() => {
+            try { mgr.stopDeviceScan(); } catch (e) {}
+            diag.seen = [...seen.keys()];
+            step('Scan terminé : ' + seen.size + ' appareil(s) BLE autour, casque non trouvé.');
+            reject(new Error((locVerdict ? locVerdict + '\n' : '') + 'Casque introuvable en BLE (recherche : oraimo / openloop / ' + (deviceName || '?') + '). Appareils BLE vus autour de toi : ' + ([...seen.keys()].slice(0, 12).join(', ') || 'AUCUN — checklist MIUI : 1) POSITION (le service de localisation) ACTIVÉE dans les réglages rapides — sans ce SERVICE, Android filtre 100 % des résultats de scan BLE même avec toutes les autorisations, 2) Localisation autorisée pour Déclic avec « Localisation précise » (Android 12+), 3) Batterie → Déclic → « Aucune restriction » (Infos app → Batterie — MIUI bride les scans dès son niveau par défaut), 4) Bluetooth coupé/recoupé, 5) casque en mode appairage. Déclic tente ensuite une CONNEXION DIRECTE aux appareils déjà appairés.')));
+          }, 15000);
+          // 0.7.21 (veille : ble-plx Android = ScanSettings.LOW_POWER par défaut, le mode
+          // que MIUI bride en priorité) -> scanMode 2 = LOW_LATENCY pour la fenêtre de 15 s.
           mgr.startDeviceScan(null, { scanMode: 2 }, (err, d) => {
             if (err) { clearTimeout(timer); try { mgr.stopDeviceScan(); } catch (e) {} reject(err); return; }
             if (d && (d.name || d.localName)) {
@@ -1772,12 +1821,14 @@ function AppComponent() {
         if (!direct) throw scanErr; // le message liste les appareils vus + la checklist MIUI
         found = direct.dev;
       }
-      setBleDiag((s) => ({ ...s, log: 'Connexion à ' + (found.name || 'casque') + '… ' + (fromScan ? '(trouvé par le scan BLE)' : '(connexion DIRECTE à l’appairé — scan contourné)') }));
+      step('Connexion à ' + (found.name || 'casque') + '… ' + (fromScan ? '(trouvé par le scan BLE)' : '(connexion DIRECTE à l’appairé — scan contourné)'));
+      setBleDiag((s) => ({ ...s, log: lastSteps() }));
       // 0.7.21 : la connexion post-scan est BORNÉE elle aussi (10 s) - un connect() qui
       // pend jusqu'au hardStop 30 s faisait perdre 20 s de diagnostic inutilement.
       const dev = fromScan ? await withTimeout(found.connect(), 10000, 'connexion (post-scan)') : found;
       await dev.discoverAllServicesAndCharacteristics();
-      setBleDiag((s) => ({ ...s, log: 'Lecture des services\u2026' }));
+      step('Lecture des services…');
+      setBleDiag((s) => ({ ...s, log: lastSteps() }));
       const svcs = await dev.services();
       const out = [];
       const values = {};
@@ -1796,19 +1847,27 @@ function AppComponent() {
         out.push({ uuid: sv.uuid, chars: cList });
       }
       const reportTxt = buildReport(found.name || deviceName, out, values);
+      ended = true;
       clearTimeout(hardStop);
-      setBleDiag({ busy: false, log: 'Termin\u00e9 : ' + out.length + ' service(s) lus.', services: out, battery, report: reportTxt });
+      const rep = finish('TERMINÉ — ' + out.length + ' service(s) lus');
+      setBleDiag((s) => ({ ...s, busy: false, log: 'Terminé : ' + out.length + ' service(s) lus.', services: out, battery, report: rep + '\n\n' + reportTxt }));
       try { await dev.cancelConnection(); } catch (e) {}
     } catch (e) {
+      ended = true;
       clearTimeout(hardStop);
       const msg = String((e && e.message) || e);
+      step('Échec : ' + msg.slice(0, 180));
       // 0.7.18 : même en ÉCHEC le rapport est partageable — c'est JUSTEMENT l'échec
       // (compteur d'appareils vus, état du Bluetooth) qu'il faut envoyer pour localiser
       // le blocage MIUI. Avant : report null -> pas de bouton Partager en cas d'échec.
-      const failReport = 'Diagnostic BLE Déclic — ÉCHEC\nHeure : ' + new Date().toISOString()
-        + '\nCasque attendu : ' + (deviceName || '?')
-        + '\nErreur : ' + msg;
-      setBleDiag({ busy: false, log: 'Échec : ' + msg, services: null, battery: null, report: failReport });
+      finish('ÉCHEC', [
+        'CE QUE ÇA VEUT DIRE : Déclic n’a pas pu joindre le casque en BLE.',
+        'À FAIRE SUR LE TÉLÉPHONE : 1) réglages rapides → « Position » ACTIVÉE,',
+        '2) Réglages → Applications → Déclic → Batterie → « Aucune restriction »,',
+        '3) couper puis recouper le Bluetooth.',
+        'À FAIRE SUR LE CASQUE : remets-le en mode appairage (ou éteins/rallume-le),',
+        'et si tu l’écoutes en musique pendant le test, coupe la lecture puis relance.',
+      ]);
     }
   }, [deviceName]);
 

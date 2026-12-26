@@ -2,7 +2,7 @@
   "expo": {
     "name": "Déclic",
     "slug": "casque-control",
-    "version": "0.7.21",
+    "version": "0.7.22",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#070606",
@@ -28,7 +28,7 @@
       "versionCode": 702,
       "adaptiveIcon": {
         "foregroundImage": "./adaptive-icon.png",
-        "backgroundColor": "#070606"
+        "backgroundColor": "#ffffff"
       },
       "permissions": [
         "BLUETOOTH_SCAN",

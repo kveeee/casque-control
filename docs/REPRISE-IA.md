@@ -93,6 +93,16 @@ node tests/harness/run.js             # harnais : 9 scénarios + SMASH TEST (~97
 - **Vérifier un manifeste binaire** : les chaînes sont en UTF-16-LE — un `grep` ASCII sur
   AndroidManifest.xml passe à côté (le check neverForLocation de verify_apk.py cherchait
   l'ASCII ; corrigé pour tester les deux encodages).
+- **Icône adaptive NOIRE** (0.7.22) : le fond de l'icône launcher NE VIENT PAS du PNG mais de
+  `app.json → android.adaptiveIcon.backgroundColor`. Un foreground transparent + `#070606`
+  oublié = icône noire. Règle : fond du PNG blanc opaque ET backgroundColor `#ffffff`
+  (double ceinture), testé.
+- **Diagnostic muet** (0.7.22) : les sorties anticipées d'un diagnostic (autorisations
+  refusées, Bluetooth coupé) ne produisaient AUCUN rapport partageable → « il n'y a pas de
+  rapport ». Règle : TOUTE sortie d'un diagnostic met un rapport (helper `finish()` unique).
+- **Écran sans état visible** (0.7.22) : l'écran Son n'affichait RIEN quand l'EQ était actif
+  ou en vérification → l'utilisateur croyait que rien n'avait changé. Règle : un écran de
+  réglage affiche TOUJOURS son état (actif / indisponible / vérification) + l'action à faire.
 - **MIUI / scans BLE** : (1) le drapeau `neverForLocation` FILTRE des annonces BLE → retiré ;
   (2) le SERVICE de localisation (Position) doit être activé, sinon Android filtre 100 % des
   résultats de scan ; (3) MIUI bride les scans dès son niveau de batterie par défaut →
@@ -103,14 +113,17 @@ node tests/harness/run.js             # harnais : 9 scénarios + SMASH TEST (~97
   `declic-crash.txt`. Ne jamais retirer ces instrumentation : elles transforment un échec muet
   en preuve. Demander une capture d'écran à l'utilisateur si elles apparaissent.
 
-## 6. État à la date de rédaction (0.7.21)
+## 6. État à la date de rédaction (0.7.22)
 
 - Fonctionnel et validé par l'utilisateur : démarrage sur Accueil + réouverture dernière page,
   onglet Musique, plafond réglable, batterie du casque, lecteur, pochettes, recherche, notification
   média colorée, épuration APK (premières de ligne + tournants conservés), package-lock committé.
 - En attente de retour terrain : **BLE** (le diagnostic ne ramène rien chez l'utilisateur —
-  leviers 0.7.21 en place : tentatives bornées, rapport partageable même en interruption,
-  checklist Position/Batterie/Localisation précise).
+  leviers 0.7.21-0.7.22 en place : tentatives bornées, scan LOW_LATENCY, annulation avant
+  retry, détection Position avec verdict, et surtout TOUTES les sorties produisent un rapport
+  partageable avec les étapes « À FAIRE SUR LE TÉLÉPHONE / SUR LE CASQUE »).
+- 0.7.22 : icône launcher fond BLANC (PNG opaque + app.json #ffffff), écran Son avec état
+  EQ TOUJOURS visible, diagnostic BLE rapport partout, README racine pointant vers ce doc.
 - Chantiers suivants (accord utilisateur) : protocole constructeur (ANC/EQ/modes/gestes via
   GATT), universalité multi-casques, thème du lecteur synchronisé (notification + écran de veille),
   export/import des fichiers audio (pas seulement les chemins).
