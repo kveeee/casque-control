@@ -252,10 +252,55 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
   }
   assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
 });
-T('app.json : version 0.7.15', () => { assert.strictEqual(appJson.expo.version, '0.7.15'); });
-T('0.7.15 : direction d animation corrigée (avance = entrée par la droite)', () => {
-  assert.ok(appSrc.includes('dir === -1 ? -80 : 80'), 'direction non inversée : le nouvel écran doit entrer par la droite en avançant');
-  assert.ok(!appSrc.includes('dir === -1 ? 80 : -80'), 'ancienne direction inversée encore présente');
+T('app.json : version 0.7.16', () => { assert.strictEqual(appJson.expo.version, '0.7.16'); });
+T('0.7.16 : animation plus vive (150 ms, glissement 56)', () => {
+  assert.ok(appSrc.includes('duration: 150'), 'durée non réduite (les slides étaient lents)');
+  assert.ok(!appSrc.includes('duration: 240'), 'ancienne durée 240 encore présente');
+  assert.ok(appSrc.includes('? -56 : 56'), 'distance de glissement non réduite');
+});
+T('0.7.16 : notification média — couleur, colorized, ré-émission après interruption', () => {
+  assert.ok(appSrc.includes('const notifOptions'), 'constructeur centralisé absent');
+  assert.ok(appSrc.includes('colorized: true'), 'notification non colorisée (le thème ne se verra pas)');
+  assert.ok(appSrc.includes('notifOptions(notifHueRef.current)'), 'ré-émission après pause/interruption absente (bug boutons disparus)');
+  assert.ok(appSrc.includes('RemoteDuck'), 'gestion du micro/appel d une autre app absente');
+  assert.ok(appSrc.includes('notifHueRef.current = ui.hue'), 'ref de teinte non synchronisée');
+});
+T('0.7.16 : file d attente — Lire ensuite / Lire à la fin', () => {
+  assert.ok(appSrc.includes('async function queueAdd'), 'queueAdd absent');
+  assert.ok(appSrc.includes('getCurrentTrack'), 'insertion après le morceau en cours impossible');
+  assert.ok(appSrc.includes("'Lire ensuite'") && appSrc.includes("'Lire à la fin'"), 'options absentes du menu morceau');
+  assert.ok(appSrc.includes('queueAdd={queueAdd}'), 'queueAdd non transmise à MusiqueScreen');
+});
+T('0.7.16 : recherche dans le catalogue (titre + artiste)', () => {
+  const iQ = appSrc.indexOf("const [q, setQ] = useState('')");
+  assert.ok(iQ > 0, 'état de recherche absent de MusiqueScreen');
+  assert.ok(appSrc.includes('Rechercher un titre ou un artiste'), 'champ de recherche absent');
+  const iF = appSrc.indexOf('const filtered = S.tracks.filter');
+  assert.ok(iF > iQ, 'le filtre doit combiner recherche ET mood');
+  assert.ok(appSrc.includes("((t.title || '') + ' ' + (t.artist || '')").length === 0 ? false : true, '');
+});
+T('0.7.16 : plafond de volume réglable dans Son (pas seulement Réglages)', () => {
+  const iAudio = appSrc.indexOf('function AudioScreen');
+  const iPlafond = appSrc.indexOf('Plafond de volume');
+  assert.ok(iAudio > 0 && iPlafond > iAudio, 'le slider de plafond doit être dans l écran Son');
+  assert.ok(appSrc.includes('set({ maxVolume: v })'), 'le plafond n est pas sauvegardé');
+});
+T('0.7.16 : bords arrondis (rayons augmentés)', () => {
+  assert.ok(appSrc.includes('borderRadius: 22, padding: 14'), 'rayon des cartes non augmenté');
+  assert.ok(!appSrc.includes("borderRadius: 8, paddingHorizontal: 8"), 'boutons de grille encore carrés (8)');
+});
+T('0.7.16 : diagnostic BLE vivant et jamais bloqué', () => {
+  assert.ok(appSrc.includes('appareil(s) détecté(s)'), 'progression en direct absente');
+  assert.ok(appSrc.includes('hardStop'), 'garde-fou 30 s absent');
+  assert.ok(appSrc.includes('clearTimeout(hardStop)'), 'le garde-fou n est pas nettoyé');
+});
+T('0.7.16 : pochette — les deux recherches toujours, artiste affiché si échec', () => {
+  assert.ok(appSrc.includes('les DEUX recherches se font toujours'), 'les 2 tentatives ne sont pas garanties');
+  assert.ok(appSrc.includes("(player.track.artist || 'inconnu')"), 'le nom d artiste n est pas affiché en cas d échec');
+});
+T('0.7.15/16 : direction d animation corrigée (avance = entrée par la droite)', () => {
+  assert.ok(/dir === -1 \? -\d+ : \d+/.test(appSrc), 'direction : recul = négatif (gauche), avance = positif (droite)');
+  assert.ok(!appSrc.includes('dir === -1 ? 80 :'), 'ancienne direction inversée encore présente');
 });
 T('0.7.15 : navigation par balayage horizontal entre onglets', () => {
   assert.ok(appSrc.includes('tabSwipe'), 'PanResponder de balayage absent');

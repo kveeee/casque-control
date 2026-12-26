@@ -17,6 +17,19 @@ const haptic = (ms) => { try { Vibration.vibrate(ms || 10); } catch (e) {} };
 const click = () => {};
 // Couleur de la notification média (0.7.15) : entier ARGB dérivé de la teinte du thème.
 const argbFromHue = (h) => { try { const { r, g, b } = hslRgb(h || 45, 55, 32); return (255 << 24) | (r << 16) | (g << 8) | b; } catch (e) { return 0xFF222222; } };
+// Options complètes de la notification média (0.7.16) — construites ICI pour pouvoir être
+// ré-émises à l'identique après une interruption système (appel, micro d'une autre app…).
+const notifOptions = (hue) => {
+  const Cap = (RNTPE && RNTPE.Capability) || {};
+  const caps = [Cap.Play, Cap.Pause, Cap.SkipToNext, Cap.SkipToPrevious, Cap.SeekTo].filter((x) => x != null);
+  return {
+    capabilities: caps,
+    compactCapabilities: caps.slice(0, 4),
+    notificationCapabilities: caps.slice(0, 4),
+    color: argbFromHue(hue),
+    colorized: true,
+  };
+};
 // Ordre horizontal des onglets (pour l'animation directionnelle gauche/droite).
 const TAB_ORDER = ['accueil', 'musique', 'appareil', 'reglages'];
 
@@ -507,9 +520,24 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, o
             set({ volume: v });
             if (TrackPlayer && TrackPlayer.setVolume) TrackPlayer.setVolume(Math.min(v, S.maxVolume) / 100).catch(() => {});
           }} />
-        <Text style={{ fontSize: 10, color: ui.g.sub, marginTop: 6 }}>
-          Plafond maximal : {S.maxVolume} % (modifiable dans Réglages)
-        </Text>
+        {/* 0.7.16 (retour utilisateur : « c'est un mytho, on ne peut pas régler ») :
+            le plafond est maintenant réglable ICI, dans Son, en plus de Réglages. */}
+        <View style={{ marginTop: 12 }}>
+          <View style={st.rowBetween}>
+            <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>🎚 Plafond de volume</Text>
+            <Text style={{ fontSize: 14, color: S.maxVolume > 85 ? '#e06666' : ui.a.text }}>{S.maxVolume} %</Text>
+          </View>
+          <Bar ui={ui} min={40} max={100} value={S.maxVolume} color={S.maxVolume > 85 ? '#c55' : null}
+            onChange={(v) => {
+              if (v > 85 && S.maxVolume <= 85) {
+                Alert.alert('Volume élevé', 'Au-delà de 85 %, le niveau peut dépasser 80 dB(A) (EN 50332, OMS 60/60).', [{ text: 'OK' }]);
+              }
+              set({ maxVolume: v });
+            }} />
+          <Text style={{ fontSize: 10, color: ui.g.sub, marginTop: 4 }}>
+            {S.maxVolume > 85 ? '⚠ Risque auditif au-delà de 85 %' : 'Seuil recommandé (≤ 85 %) : norme OMS'}
+          </Text>
+        </View>
       </Card>
 
       <Card ui={ui} style={{ marginBottom: 12 }}>
@@ -526,8 +554,9 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, o
   );
 }
 
-function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTrack, prevTrack, seekBy, seekTo, openPlayer, onOpenAudio }) {
+function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTrack, prevTrack, seekBy, seekTo, openPlayer, onOpenAudio, queueAdd }) {
   const [moodFilter, setMoodFilter] = useState(null);
+  const [q, setQ] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newArtist, setNewArtist] = useState('');
@@ -535,7 +564,16 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
   const [importOpen, setImportOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const filtered = moodFilter ? S.tracks.filter((t) => t.mood === moodFilter) : S.tracks;
+  // 0.7.16 (retour utilisateur) : recherche dans le catalogue (titre ou artiste),
+  // combinée au filtre de mood — indispensable quand la bibliothèque grandit.
+  const filtered = S.tracks.filter((t) => {
+    if (moodFilter && t.mood !== moodFilter) return false;
+    if (q) {
+      const s = q.toLowerCase();
+      if (!(((t.title || '') + ' ' + (t.artist || '')).toLowerCase().includes(s))) return false;
+    }
+    return true;
+  });
 
   async function importFiles() {
     if (!DocumentPicker || !DocumentPicker.getDocumentAsync) {
@@ -686,6 +724,22 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
         )}
       </Card>
 
+      <View style={[st.input, { flexDirection: 'row', alignItems: 'center', borderColor: ui.g.chip, marginBottom: 10, backgroundColor: ui.g.c2 }]}>
+        <Text style={{ fontSize: 14, color: ui.g.sub, marginRight: 8 }}>🔍</Text>
+        <TextInput
+          value={q}
+          onChangeText={setQ}
+          placeholder="Rechercher un titre ou un artiste…"
+          placeholderTextColor={ui.g.sub}
+          style={{ flex: 1, fontSize: 14, color: ui.g.txt, paddingVertical: 6 }}
+        />
+        {q ? (
+          <TouchableOpacity onPress={() => setQ('')} accessibilityLabel="Effacer la recherche">
+            <Text style={{ color: ui.g.sub, fontSize: 15, paddingHorizontal: 6 }}>✕</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
       {filtered.map((t) => {
         const isPlaying = player.track && player.track.id === t.id && player.playing;
         return (
@@ -710,6 +764,19 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
               <TouchableOpacity onPress={() => set({ tracks: S.tracks.map((x) => (x.id === t.id ? { ...x, fav: !x.fav } : x)) })}>
                 <Text style={{ fontSize: 16, color: t.fav ? ui.a.text : ui.g.chip }}>♥</Text>
               </TouchableOpacity>
+              <TouchableOpacity style={{ marginLeft: 10 }} accessibilityLabel="Actions du morceau"
+                onPress={() => Alert.alert(
+                  t.title || 'Morceau',
+                  'Artiste : ' + (t.artist || 'inconnu'),
+                  [
+                    { text: 'Annuler', style: 'cancel' },
+                    { text: 'Lire maintenant', onPress: () => play(t) },
+                    { text: 'Lire ensuite', onPress: () => queueAdd && queueAdd(t, 'next') },
+                    { text: 'Lire à la fin', onPress: () => queueAdd && queueAdd(t, 'end') },
+                  ]
+                )}>
+                <Text style={{ fontSize: 17, color: ui.g.chip }}>⋯</Text>
+              </TouchableOpacity>
               <TouchableOpacity style={{ marginLeft: 12 }} onPress={() => Alert.alert('Supprimer', 'Supprimer « ' + t.title + " » de la bibliothèque ?", [{ text: 'Annuler', style: 'cancel' }, { text: 'Supprimer', style: 'destructive', onPress: () => set({ tracks: S.tracks.filter((x) => x.id !== t.id) }) }])}>
                 <Text style={{ fontSize: 14, color: ui.g.chip }}>🗑</Text>
               </TouchableOpacity>
@@ -719,7 +786,9 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
       })}
       {filtered.length === 0 && (
         <Card ui={ui} style={{ alignItems: 'center' }}>
-          <Text style={{ fontSize: 13, color: ui.g.sub }}>Aucun morceau pour ce mood. Ajoutez-en un ! 🎧</Text>
+          <Text style={{ fontSize: 13, color: ui.g.sub }}>
+            {(q || moodFilter) ? 'Aucun morceau ne correspond à ta recherche. Essaie un autre mot ou enlève le filtre.' : 'Aucun morceau pour ce mood. Ajoutez-en un ! 🎧'}
+          </Text>
         </Card>
       )}
     </View>
@@ -1402,10 +1471,11 @@ function AppComponent() {
     // 0.7.15 : direction CORRIGÉE (retour utilisateur « l'animation est inversée »).
     // Avancer (dir=1, onglet plus à droite) : le nouvel écran entre PAR LA DROITE.
     // Reculer (dir=-1) : il entre par la gauche, comme on revient sur la pile.
-    tabSlide.setValue(dir === -1 ? -80 : 80);
+    // 0.7.16 : plus vif (retour utilisateur : les slides étaient lents).
+    tabSlide.setValue(dir === -1 ? -56 : 56);
     const anim = Animated.parallel([
-      Animated.timing(tabFade, { toValue: 1, duration: 240, useNativeDriver: true }),
-      Animated.timing(tabSlide, { toValue: 0, duration: 240, useNativeDriver: true }),
+      Animated.timing(tabFade, { toValue: 1, duration: 150, useNativeDriver: true }),
+      Animated.timing(tabSlide, { toValue: 0, duration: 150, useNativeDriver: true }),
     ]);
     anim.start();
     return () => { try { anim.stop(); } catch (e) {} };
@@ -1456,6 +1526,10 @@ function AppComponent() {
       } catch (e) {}
     }
     setBleDiag({ busy: true, log: 'Bluetooth\u2026', services: null, battery: null, report: null });
+    // 0.7.16 : le diagnostic ne peut JAMAIS rester bloqué sans réponse — garde-fou 30 s.
+    const hardStop = setTimeout(() => {
+      setBleDiag((s) => (s.busy ? { ...s, busy: false, log: (s.log || '') + '\n\n⏱ Interrompu après 30 s sans réponse — signale cette phrase à ton assistant.' } : s));
+    }, 30000);
     if (!bleManagerRef.current) bleManagerRef.current = new BleManagerClass();
     const mgr = bleManagerRef.current;
     try {
@@ -1476,7 +1550,14 @@ function AppComponent() {
         const timer = setTimeout(() => { try { mgr.stopDeviceScan(); } catch (e) {} reject(new Error('Casque introuvable en BLE (recherche : oraimo / openloop / ' + (deviceName || '?') + '). Appareils BLE vus autour de toi : ' + ([...seen.keys()].slice(0, 12).join(', ') || 'AUCUN \u2014 active la Localisation du t\u00e9l\u00e9phone et mets le casque en mode appairage, puis r\u00e9essaie.'))); }, 15000);
         mgr.startDeviceScan(null, null, (err, d) => {
           if (err) { clearTimeout(timer); try { mgr.stopDeviceScan(); } catch (e) {} reject(err); return; }
-          if (d && (d.name || d.localName)) seen.set(d.name || d.localName, true);
+          if (d && (d.name || d.localName)) {
+            seen.set(d.name || d.localName, true);
+            // 0.7.16 (retour utilisateur : « rien qui s'affiche ») : progression VIVUE —
+            // on montre combien d'appareils BLE sont perçus pendant la recherche.
+            if (seen.size % 3 === 1) {
+              setBleDiag((s) => ({ ...s, log: 'Recherche du casque en BLE (15 s max)… ' + seen.size + ' appareil(s) détecté(s) autour de toi…' }));
+            }
+          }
           const n = ((d && (d.name || d.localName)) || '').toLowerCase();
           if (n && (n.includes('oraimo') || n.includes('openloop') || (deviceName && n.includes(target)))) {
             clearTimeout(timer); try { mgr.stopDeviceScan(); } catch (e) {} resolve(d);
@@ -1505,9 +1586,11 @@ function AppComponent() {
         out.push({ uuid: sv.uuid, chars: cList });
       }
       const reportTxt = buildReport(found.name || deviceName, out, values);
+      clearTimeout(hardStop);
       setBleDiag({ busy: false, log: 'Termin\u00e9 : ' + out.length + ' service(s) lus.', services: out, battery, report: reportTxt });
       try { await dev.cancelConnection(); } catch (e) {}
     } catch (e) {
+      clearTimeout(hardStop);
       setBleDiag({ busy: false, log: '\u00c9chec : ' + String((e && e.message) || e), services: null, battery: null, report: null });
     }
   }, [deviceName]);
@@ -1520,6 +1603,9 @@ function AppComponent() {
   const stateRef = useRef(S);
   const qIdsRef = useRef([]);
   const contRef = useRef(0);
+  // Teinte courante pour ré-émettre la notification média depuis les listeners
+  // (définis AVANT le calcul de ui — d'où le passage par ref).
+  const notifHueRef = useRef(45);
   stateRef.current = S;
 
   const set = useCallback((patch) => {
@@ -1577,8 +1663,19 @@ function AppComponent() {
       TrackPlayer.addEventListener(E.PlaybackState, (ev) => {
         const s = ev && ev.state;
         if (s === ST.Playing) setPlayer({ playing: true });
-        else if (s === ST.Paused || s === ST.Stopped || s === ST.Idle) setPlayer({ playing: false });
+        else if (s === ST.Paused || s === ST.Stopped || s === ST.Idle) {
+          setPlayer({ playing: false });
+          // 0.7.16 (bug rapporté) : après une interruption système (micro d'une autre app,
+          // appel…), Android peut vider les boutons de la notification. On les ré-émet
+          // à l'identique — l'appel est idempotent et sans effet si tout est déjà bon.
+          if (TrackPlayer.updateOptions) TrackPlayer.updateOptions(notifOptions(notifHueRef.current)).catch(() => {});
+        }
       }),
+      // 0.7.16 : une autre app (appel, enregistrement vocal…) réclame l'audio —
+      // on se met en pause proprement pour rester synchronisé avec la notification.
+      ...(E.RemoteDuck ? [TrackPlayer.addEventListener(E.RemoteDuck, (ev) => {
+        if (ev && (ev.paused || ev.temporary)) { try { TrackPlayer.pause(); } catch (e) {} }
+      })] : []),
       TrackPlayer.addEventListener(E.PlaybackError, (ev) => {
         Alert.alert('Erreur de lecture', String((ev && (ev.message || ev.code)) || 'inconnue'));
       }),
@@ -1605,6 +1702,7 @@ function AppComponent() {
     acc.text = dark ? acc.light : acc.deep;
     return { a: acc, g: GRAYS[grayName] || GRAYS['Nuit profonde'], accentName: S.accentName, dark, hue };
   }, [S.accentName, S.customHue, S.grayName, S.themeAuto, scheme]);
+  notifHueRef.current = ui.hue;
 
   const requirePin = useCallback((cb, isSetting) => {
     if (isSetting) {
@@ -1661,19 +1759,10 @@ function AppComponent() {
       try {
         // Sécurité : si l'init du démarrage a raté, on retente juste avant de jouer.
         await TrackPlayer.setupPlayer().catch(() => {});
-        // Notification média + écran de veille (0.7.15, retour utilisateur : aucun contrôle
-        // sur l'écran verrouillé). updateOptions déclare les boutons du lecteur système.
+        // Notification média + écran de veille (0.7.15) : options centralisées dans
+        // notifOptions() — capabilities + couleur du thème + colorized (fond teinté).
         try {
-          const Cap = (RNTPE && RNTPE.Capability) || {};
-          const caps = [Cap.Play, Cap.Pause, Cap.SkipToNext, Cap.SkipToPrevious, Cap.SeekTo].filter((x) => x != null);
-          if (TrackPlayer.updateOptions && caps.length) {
-            await TrackPlayer.updateOptions({
-              capabilities: caps,
-              compactCapabilities: caps.slice(0, 4),
-              notificationCapabilities: caps.slice(0, 4),
-              color: argbFromHue(ui.hue),
-            });
-          }
+          if (TrackPlayer.updateOptions) await TrackPlayer.updateOptions(notifOptions(ui.hue));
         } catch (e) {}
         // Fichier mort (cache effacé par Android) : message clair au lieu d'un échec silencieux.
         if (FileSystem) {
@@ -1723,6 +1812,28 @@ function AppComponent() {
     if (!list.length || !player.track) return;
     const i = list.findIndex((x) => x.id === player.track.id);
     play(list[(i + 1) % list.length]);
+  }
+
+  // 0.7.16 (retour utilisateur) : file d'attente manipulable — « Lire ensuite » insère
+  // le morceau juste après celui en cours, « Lire à la fin » l'ajoute en bout de file.
+  async function queueAdd(t, position) {
+    haptic(10);
+    if (!TrackPlayer || !TrackPlayer.add || !t || !t.url) {
+      Alert.alert('File d\'attente', 'Lance d\'abord une lecture, puis réessaie.');
+      return;
+    }
+    try {
+      const item = [{ id: String(t.id), url: t.url, title: t.title, artist: t.artist }];
+      if (position === 'next') {
+        const cur = await TrackPlayer.getCurrentTrack().catch(() => null);
+        await TrackPlayer.add(item, cur == null ? null : cur + 1);
+      } else {
+        await TrackPlayer.add(item);
+      }
+      Alert.alert('File d\'attente', '« ' + (t.title || 'Morceau') + ' » ' + (position === 'next' ? 'sera lu juste après le morceau en cours.' : 'est ajouté à la fin de la file.'));
+    } catch (e) {
+      Alert.alert('File d\'attente', 'Impossible d\'ajouter : ' + String((e && e.message) || e) + '\n\nSi aucune lecture n\'a encore commencé, lance d\'abord le morceau en cours.');
+    }
   }
 
   function prevTrack() {
@@ -1968,15 +2079,20 @@ function AppComponent() {
         let u = null; let netErr = null;
         try {
           u = await fetchCover(player.track);
-          if (!u && player.track.artist) {
-            // 2ᵉ tentative : titre seul (l'artiste importé est parfois mal reconnu).
+          if (!u) {
+            // 0.7.16 (retour utilisateur) : les DEUX recherches se font toujours avant le
+            // verdict — d'abord titre+artiste, puis titre seul (l'artiste importé est
+            // parfois mal reconnu et polluait la requête).
             u = await fetchCover({ ...player.track, artist: '' });
           }
         } catch (e) { netErr = e; }
         setCoverBusy(false);
         if (u) setCoverUrl(u);
         else if (netErr && netErr.network) Alert.alert('Connexion impossible', 'La recherche Internet a échoué : ' + netErr.message + '\n\nVérifie le Wi-Fi ou les données mobiles, puis réessaie.');
-        else Alert.alert('Introuvable', 'Aucune pochette trouvée pour ce titre. Tu peux choisir une image à la place.');
+        else Alert.alert(
+          'Introuvable',
+          'Aucune pochette après les deux recherches (titre+artiste, puis titre seul).\n\nTitre : ' + (player.track.title || '?') + '\nArtiste : ' + (player.track.artist || 'inconnu') + '\n\nTu peux choisir une image de ta galerie à la place.'
+        );
       } },
     ]);
   }, [player.track, fetchCover, pickCover]);
@@ -2039,7 +2155,7 @@ function AppComponent() {
     accueil: <AccueilScreen ui={ui} S={S} connected={connected} deviceName={deviceName} openTab={openTab} play={play} />,
     appareil: <AppareilScreen ui={ui} connected={connected} deviceName={deviceName} outputs={outputs} refresh={refreshCasque} busy={casqueBusy} openTab={openTab} bleDiag={bleDiag} runBleDiag={runBleDiag} />,
     audio: <AudioScreen ui={ui} S={S} set={set} eqLocked={S.limits.eqLocked} eqInfo={eqInfo} applyEq={applyEq} eqStatus={eqStatus} eqErr={eqErr} onBack={goBackTab} />,
-    musique: <MusiqueScreen ui={ui} S={S} set={set} player={player} setPlayer={setPlayer} play={play} togglePlay={togglePlay} nextTrack={nextTrack} prevTrack={prevTrack} seekBy={seekBy} seekTo={seekTo} openPlayer={openPlayer} onOpenAudio={() => openTab('audio')} />,
+    musique: <MusiqueScreen ui={ui} S={S} set={set} player={player} setPlayer={setPlayer} play={play} togglePlay={togglePlay} nextTrack={nextTrack} prevTrack={prevTrack} seekBy={seekBy} seekTo={seekTo} openPlayer={openPlayer} queueAdd={queueAdd} onOpenAudio={() => openTab('audio')} />,
     touches: <TouchesScreen ui={ui} S={S} set={set} requirePin={requirePin} onBack={goBackTab} />,
     reglages: <ReglagesScreen ui={ui} S={S} set={set} requirePin={requirePin} onReset={resetAll} openTab={openTab} />,
   };
@@ -2210,41 +2326,42 @@ const st = StyleSheet.create({
   header: { paddingHorizontal: 18, paddingTop: 14, paddingBottom: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   logo: { fontSize: 17, fontWeight: '700', letterSpacing: 2 },
   dot: { width: 10, height: 10, borderRadius: 5 },
-  card: { borderWidth: 1, borderRadius: 16, padding: 14, shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 3 },
+  // 0.7.16 (retour utilisateur : « arrondis un peu les bords ») — rayons augmentés.
+  card: { borderWidth: 1, borderRadius: 22, padding: 14, shadowColor: '#000', shadowOpacity: 0.22, shadowRadius: 8, shadowOffset: { width: 0, height: 3 }, elevation: 3 },
   drawer: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 272, paddingTop: 56, paddingHorizontal: 18, borderRightWidth: 1 },
   secHead: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 5 },
   rowStart: { flexDirection: 'row', alignItems: 'center' },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap' },
   chip: { borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8, marginRight: 6, marginBottom: 6 },
-  accentBtn: { borderRadius: 12, paddingVertical: 12, paddingHorizontal: 16, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
-  iconBox: { width: 42, height: 42, borderRadius: 12, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  accentBtn: { borderRadius: 16, paddingVertical: 12, paddingHorizontal: 16, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
+  iconBox: { width: 42, height: 42, borderRadius: 16, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   pillBtn: { borderRadius: 999, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 6 },
-  plusBtn: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  playBtn: { width: 48, height: 48, borderRadius: 14, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  plusBtn: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  playBtn: { width: 48, height: 48, borderRadius: 18, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   listRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1 },
-  dashedBtn: { borderWidth: 1, borderStyle: 'dashed', borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
+  dashedBtn: { borderWidth: 1, borderStyle: 'dashed', borderRadius: 16, paddingVertical: 12, alignItems: 'center' },
   barTrack: { height: 22, borderRadius: 11, marginTop: 6, justifyContent: 'center' },
   barFill: { height: 22, borderRadius: 11 },
-  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14, marginBottom: 8 },
-  stepRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 8, marginBottom: 6, borderWidth: 1 },
+  input: { borderWidth: 1, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14, marginBottom: 8 },
+  stepRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 16, paddingHorizontal: 10, paddingVertical: 8, marginBottom: 6, borderWidth: 1 },
   stepIdx: { width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginRight: 8 },
-  addBox: { borderWidth: 1, borderRadius: 12, padding: 10, marginVertical: 10 },
+  addBox: { borderWidth: 1, borderRadius: 16, padding: 10, marginVertical: 10 },
   grid2: { flexDirection: 'row', flexWrap: 'wrap' },
-  gridBtn: { width: '48%', borderWidth: 1, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 7, marginRight: '4%', marginBottom: 6 },
+  gridBtn: { width: '48%', borderWidth: 1, borderRadius: 14, paddingHorizontal: 8, paddingVertical: 7, marginRight: '4%', marginBottom: 6 },
   grid7: { flexDirection: 'row', flexWrap: 'wrap' },
   swatch: { width: 48, height: 48, borderRadius: 24, marginRight: 8, marginBottom: 8, alignItems: 'center', justifyContent: 'center' },
-  dayBtn: { flex: 1, paddingVertical: 7, borderRadius: 8, alignItems: 'center', marginRight: 4 },
+  dayBtn: { flex: 1, paddingVertical: 7, borderRadius: 12, alignItems: 'center', marginRight: 4 },
   progressTrack: { height: 8, borderRadius: 4, overflow: 'hidden', marginVertical: 6 },
   progressFill: { height: 8, borderRadius: 4 },
   progressTrackSm: { height: 4, borderRadius: 2, overflow: 'hidden', marginTop: 4 },
   progressFillSm: { height: 4, borderRadius: 2 },
-  miniPlayer: { position: 'absolute', bottom: 66, left: 12, right: 12, flexDirection: 'row', alignItems: 'center', borderRadius: 16, borderWidth: 1, padding: 10 },
-  miniIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  miniPlayer: { position: 'absolute', bottom: 66, left: 12, right: 12, flexDirection: 'row', alignItems: 'center', borderRadius: 22, borderWidth: 1, padding: 10 },
+  miniIcon: { width: 34, height: 34, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   // 0.7.15 : bande de navigation réduite (retour utilisateur : elle empiétait sur le lecteur).
   tabBar: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', borderTopWidth: 1, paddingTop: 5, paddingBottom: 12 },
-  tabBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 46, borderRadius: 12, marginHorizontal: 4 },
+  tabBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 46, borderRadius: 16, marginHorizontal: 4 },
   modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', alignItems: 'center', justifyContent: 'center', padding: 24 },
-  modalCard: { borderRadius: 16, borderWidth: 1, padding: 20, width: '100%', maxWidth: 340 },
+  modalCard: { borderRadius: 22, borderWidth: 1, padding: 20, width: '100%', maxWidth: 340 },
   pinInput: { borderWidth: 1, borderRadius: 10, padding: 10, fontSize: 22, textAlign: 'center', letterSpacing: 8 },
 });
