@@ -252,7 +252,7 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
   }
   assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
 });
-T('app.json : version 0.7.18', () => { assert.strictEqual(appJson.expo.version, '0.7.18'); });
+T('app.json : version 0.7.20', () => { assert.strictEqual(appJson.expo.version, '0.7.20'); });
 T('0.7.16 : animation plus vive (150 ms, glissement 56)', () => {
   assert.ok(appSrc.includes('duration: 150'), 'durée non réduite (les slides étaient lents)');
   assert.ok(!appSrc.includes('duration: 240'), 'ancienne durée 240 encore présente');
@@ -411,7 +411,7 @@ T('Appareil : ligne ANC renvoie vers l ecran Son centralise (plus de contradicti
   const anc = appSrc.split('\n').find((l) => l.includes('ANC / R\u00e9duction de bruit') && l.includes('MatRow'));
   assert.ok(anc, 'ligne ANC absente');
   assert.ok(anc.includes("openTab('audio')"), 'ANC ne pointe pas vers audio');
-  assert.ok(anc.includes("open-ear"), 'la desciption honnete open-ear doit rester');
+  assert.ok(anc.includes("modèle ouvert"), 'la description honnête « modèle ouvert » doit rester (0.7.19 : plus de jargon open-ear)');
 });
 T('Appareil : ligne Gestes renvoie vers la page Touches (plus de fantome)', () => {
   const ges = appSrc.split('\n').find((l) => l.includes('Gestes personnalis\u00e9s') && l.includes('MatRow'));
@@ -523,6 +523,95 @@ T('BLE : contournement du scan — connexion directe à l’appairé', () => {
   assert.ok(appSrc.includes('checklist MIUI'), 'checklist MIUI absente du message d’échec');
   const i = appSrc.indexOf('const direct = await tryDirectConnect();');
   assert.ok(i > 0 && appSrc.slice(i, i + 200).includes('throw scanErr'), 'l’erreur du scan doit rester visible si la connexion directe échoue aussi');
+});
+
+console.log('== 0.7.19 : crash Musique/accueil + plafond + de-jargon ==');
+
+T('REGLE : tout setter setXxx utilisé est déclaré (anti ReferenceError)', () => {
+  // 0.7.18.1 : menuTrack était UTILISÉ sans être déclaré → crash au montage de MusiqueScreen
+  // (onglet Musique + chips « Continuer/Musique » de l'accueil morts). Cette règle générale
+  // interdit tout setXxx sans déclaration useState ni réception en prop.
+  // lookbehind : exclut les appels avec un point (ErrorUtils.setGlobalHandler, TrackPlayer.setVolume)
+  // et les litteraux de chaine ('setVolume' dans les evenements RemoteDuck).
+  const setters = [...new Set(appSrc.match(/(?<![.\w$'"`])set[A-Z][A-Za-z0-9]*/g) || [])];
+  const GLOBAUX = new Set(['setInterval', 'setTimeout', 'setImmediate']);
+  const manquants = setters.filter((s) => {
+    if (GLOBAUX.has(s)) return false;
+    const useState = new RegExp('const\\s*\\[[A-Za-z0-9_]+,\\s*' + s + '\\b').test(appSrc);
+    const constFn = new RegExp('const\\s+' + s + '\\s*=').test(appSrc);
+    const fnDecl = new RegExp('function\\s+' + s + '\\b').test(appSrc);
+    const prop = new RegExp('[{,]\\s*' + s + '\\b').test(appSrc);
+    return !useState && !constFn && !fnDecl && !prop;
+  });
+  assert.strictEqual(manquants.length, 0, 'setters JAMAIS déclarés : ' + manquants.join(', '));
+  assert.ok(setters.includes('setMenuTrack'), 'setMenuTrack doit exister');
+  assert.ok(/const\s*\[[A-Za-z0-9_]+,\s*setMenuTrack\]/.test(appSrc), 'menuTrack non déclaré (régression du crash 0.7.18)');
+});
+
+T('Plafond : plus d’Alert pendant le glissement (drag cassé à 85 %)', () => {
+  // Les 3 Alert (volume, plafond Son, plafond Réglages) volaient le toucher natif en plein drag.
+  const alertes = (appSrc.match(/Alert\.alert\('Volume/g) || []).length;
+  assert.strictEqual(alertes, 0, 'des Alert « Volume… » restent dans les onChange des Bar : ' + alertes);
+  assert.ok(appSrc.includes('drag interrompu'), 'commentaire explicatif absent');
+});
+
+T('Appareil : langage simple (plus de jargon technique visible)', () => {
+  assert.ok(!appSrc.includes('phase 0.7'), 'la mention « phase 0.7 » (source de confusion) est encore là');
+  assert.ok(!appSrc.includes('CONSTRUCTEUR (à étudier)'), 'jargon UUID encore affiché');
+  assert.ok(!appSrc.includes('caractéristique(s)'), 'jargon « caractéristiques » encore affiché');
+  assert.ok(appSrc.includes('Diagnostic du casque'), 'nouveau titre simple absent');
+  assert.ok(appSrc.includes('Tester la connexion au casque'), 'nouveau bouton simple absent');
+  assert.ok(appSrc.includes('Partager le résultat'), 'partage non simplifié');
+  assert.ok(!appSrc.includes('EN 50332'), 'référence normative EN 50332 encore dans un texte utilisateur');
+});
+
+console.log('== 0.7.20 : veille MIUI appliquée au BLE ==');
+
+T('BLE : neverForLocation RETIRÉ (il filtre des annonces BLE sur MIUI)', () => {
+  const appJson = JSON.parse(fs.readFileSync('app.json', 'utf8'));
+  const pl = JSON.stringify(appJson.expo.plugins);
+  assert.ok(!pl.includes('NeverForLocation'), 'le plugin neverForLocation est encore dans app.json');
+  assert.ok(!fs.existsSync('plugins/withNeverForLocation.js'), 'le fichier du plugin retiré traîne encore');
+  assert.ok(appSrc.includes('ACCESS_FINE_LOCATION'), 'la localisation fine doit rester demandée (compense le retrait du drapeau)');
+});
+
+T('BLE : délai permissions→scan + double connexion directe + checklist batterie', () => {
+  assert.ok(appSrc.includes('setTimeout(r, 800)'), 'délai post-permissions absent (échecs silencieux sur Xiaomi)');
+  assert.ok(appSrc.includes("autoConnect: false"), 'la 2e tentative de connexion directe (autoConnect:false) est absente');
+  assert.ok(appSrc.includes('Aucune restriction'), 'le chemin Batterie MIUI « Aucune restriction » manque dans la checklist');
+  assert.ok(appSrc.includes('seenOut'), 'dédoublonnage de la liste Appareil absent (doublons MIUI rapportés)');
+});
+
+console.log('== 0.7.20 : demarrage sur Accueil + lock fige + epuration ==');
+
+T('Démarrage : l\'app s\'ouvre sur ACCUEIL et rouvre la dernière page visitée', () => {
+  assert.ok(appSrc.includes("useState('accueil')"), 'l\'état initial n\'est pas Accueil (reste "appareil")');
+  assert.ok(!appSrc.includes("useState('appareil')"), 'l\'ancien état initial "appareil" traîne encore');
+  assert.ok(appSrc.includes("TAB_KEY = 'cc_last_tab_v1'"), 'clé de dernière page absente');
+  assert.ok(appSrc.includes('AsyncStorage.getItem(TAB_KEY)'), 'la dernière page n\'est pas restaurée au démarrage');
+  assert.ok(appSrc.includes('AsyncStorage.setItem(TAB_KEY, tab)'), 'la dernière page n\'est pas mémorisée');
+  assert.ok(appSrc.includes('TAB_ORDER.includes(t)'), 'la page restaurée n\'est pas validée contre TAB_ORDER');
+  assert.ok(appSrc.includes('Démarrage sur Accueil'), 'entrée État des fonctionnalités absente');
+});
+
+T('Build reproductible : package-lock.json commité et synchronisé', () => {
+  assert.ok(fs.existsSync('package-lock.json'), 'package-lock.json absent (deps flottantes en CI)');
+  const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+  const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+  assert.strictEqual(lock.packages[''].version, pkg.version, 'la version du lock ne suit pas package.json');
+  const want = new Set([...Object.keys(pkg.dependencies || {}), ...Object.keys(pkg.devDependencies || {})]);
+  const got = new Set(Object.keys(lock.packages[''].dependencies || {}));
+  for (const d of want) assert.ok(got.has(d), 'dep absente du lock : ' + d);
+  for (const d of got) assert.ok(want.has(d), 'dep fantôme dans le lock : ' + d);
+});
+
+T('Épuration APK : correctifs de ligne retirés, premières de ligne + tournants gardés', () => {
+  for (const v of ['0.4.1', '0.6.1', '0.6.2', '0.6.3', '0.6.4', '0.7.0', '0.7.2', '0.7.3', '0.7.4', '0.7.6', '0.7.7', '0.7.8', '0.7.10', '0.7.11', '0.7.12']) {
+    assert.ok(!fs.existsSync('apk/Declic-' + v + '.apk'), 'APK à épurer encore présente : ' + v);
+  }
+  for (const v of ['0.3.0', '0.4.0', '0.5.0', '0.6.0', '0.7.13', '0.7.14', '0.7.15', '0.7.16', '0.7.17', '0.7.18']) {
+    assert.ok(fs.existsSync('apk/Declic-' + v + '.apk'), 'APK de ligne/tournant supprimée par erreur : ' + v);
+  }
 });
 
 console.log(process.exitCode ? '\nECHEC : tests en echec' : '\nSUCCES : ' + passed + ' tests');

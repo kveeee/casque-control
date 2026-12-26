@@ -86,6 +86,8 @@ if (TrackPlayer && TrackPlayer.registerPlaybackService) {
 }
 
 const STORAGE_KEY = 'cc_state_v2';
+// 0.7.20 : derniere page visitee (l'app reouvre dessus) ; sans sauvegarde -> Accueil.
+const TAB_KEY = 'cc_last_tab_v1';
 
 // Palette + outils WCAG deplaces dans lib/palette.js (testes en CI)
 const { hslRgb, hsl, hsla, ACCENTS, GRAYS, buildAccent, wcagRatio } = require('./lib/palette');
@@ -361,7 +363,16 @@ function PageHead({ ui, icon, title, sub, onBack }) {
 }
 
 function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, openTab, bleDiag, runBleDiag, battery }) {
-  const list = (outputs || []).length ? outputs : (connected ? [{ name: deviceName || 'Casque', type: 'A2DP', bluetooth: true }] : []);
+  const list0 = (outputs || []).length ? outputs : (connected ? [{ name: deviceName || 'Casque', type: 'A2DP', bluetooth: true }] : []);
+  // 0.7.20 (retour utilisateur : des appareils apparaissent 2-3 fois — comportement MIUI
+  // documenté, la pile garde l'historique des appairages) : dédoublonnage par nom+type.
+  const seenOut = new Set();
+  const list = list0.filter((o) => {
+    const k = (o.name || '?') + '|' + (o.type || '');
+    if (seenOut.has(k)) return false;
+    seenOut.add(k);
+    return true;
+  });
   return (
     <View>
       <PageHead ui={ui} icon="📱" title="Appareil" sub="Ton casque, tes écouteurs, tes sorties audio" />
@@ -388,17 +399,17 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
 
 
       <Card ui={ui} style={{ marginBottom: 12 }}>
-        <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 4 }}>{'\ud83d\udd2c'} Diagnostic BLE (phase 0.7)</Text>
+        <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 4 }}>{'\ud83d\udd2c'} Diagnostic du casque</Text>
         <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18, marginBottom: 10 }}>
-          Lit la liste des services internes du casque (protocole). Aucune donnée n'est envoyée sur Internet — le rapport reste sur le téléphone.
+          Prépare la connexion avancée à ton casque (réglages du fabricant : ANC, modes, gestes). Rien n'est envoyé sur Internet.
         </Text>
         <TouchableOpacity
           onPress={runBleDiag}
           disabled={bleDiag.busy}
-          accessibilityLabel="Analyser les services BLE du casque"
+          accessibilityLabel="Analyser le casque"
           style={{ backgroundColor: bleDiag.busy ? ui.g.chip : ui.a.mid, borderRadius: 14, paddingVertical: 14, alignItems: 'center', marginBottom: 10 }}>
           <Text style={{ fontSize: 14, fontWeight: '700', color: bleDiag.busy ? ui.g.sub : ui.a.onAccent }}>
-            {bleDiag.busy ? 'Analyse en cours\u2026' : '\ud83d\udd0d Analyser les services du casque'}
+            {bleDiag.busy ? 'Vérification en cours…' : '\ud83d\udd0d Tester la connexion au casque'}
           </Text>
         </TouchableOpacity>
         {bleDiag.log ? <Text style={{ fontSize: 12, color: ui.g.sub, marginBottom: 6 }}>{bleDiag.log}</Text> : null}
@@ -412,10 +423,7 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
               return (
                 <View key={i} style={{ paddingVertical: 5, borderTopWidth: i ? 1 : 0, borderTopColor: ui.g.line }}>
                   <Text style={{ fontSize: 12, color: lab ? ui.g.txt : ui.a.text, fontWeight: lab ? '400' : '600' }}>
-                    {shortUuid(sv.uuid)} {lab ? '\u2014 ' + lab : '\u2014 CONSTRUCTEUR (\u00e0 \u00e9tudier)'}
-                  </Text>
-                  <Text style={{ fontSize: 11, color: ui.g.sub }}>
-                    {sv.chars.length} caractéristique(s){sv.chars.length ? ' : ' + sv.chars.map((c) => shortUuid(c.uuid)).join(', ') : ''}
+                    {lab || 'Fonction spécifique au fabricant'}
                   </Text>
                 </View>
               );
@@ -427,7 +435,7 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
             onPress={() => { Share.share({ message: bleDiag.report }); }}
             accessibilityLabel="Partager le rapport BLE"
             style={{ marginTop: 8, borderWidth: 1, borderColor: ui.g.chip, borderRadius: 12, paddingVertical: 10, alignItems: 'center' }}>
-            <Text style={{ fontSize: 13, color: ui.a.text }}>Partager le rapport (pour l'\u00e9tude du protocole)</Text>
+            <Text style={{ fontSize: 13, color: ui.a.text }}>Partager le résultat</Text>
           </TouchableOpacity>
         ) : null}
       </Card>
@@ -453,21 +461,21 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
       <Card ui={ui} style={{ marginBottom: 12 }}>
         <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 2 }}>Fonctions du casque — compatibilité</Text>
         <Text style={{ fontSize: 11, color: ui.g.sub, marginBottom: 10 }}>Chaque fonction est honnête : réelle, prévue, ou impossible sur ce modèle.</Text>
-        <MatRow ui={ui} status="appareil" icon="🎮" title="Mode jeu" desc="Universel : sur la plupart des casques à bouton tactile, appuie 2 secondes — sans app. Voir la notice de ton casque pour la combinaison exacte." />
-        <MatRow ui={ui} status="non" icon="🔇" title="ANC / Réduction de bruit" onOpen={() => openTab && openTab('audio')} desc="L’OpenLoop est un casque ouvert (open-ear) : il n’a pas d’ANC à piloter. Le réglage ANC de l’app vit dans l’écran Son, pour un casque qui en a un." />
+        <MatRow ui={ui} status="appareil" icon="🎮" title="Mode jeu" desc="Universel : appuie 2 secondes sur le bouton tactile de ton casque. Le détail exact est dans sa notice." />
+        <MatRow ui={ui} status="non" icon="🔇" title="ANC / Réduction de bruit" onOpen={() => openTab && openTab('audio')} desc="Ce casque est un modèle ouvert : pas de réduction de bruit à piloter. Le réglage ANC de l’app reste dans Son, pour un casque compatible." />
         <MatRow ui={ui} status={(battery && (battery[deviceName] != null ? battery[deviceName] : Object.values(battery || {})[0]) != null) ? 'appareil' : 'bientot'} icon="🔋" title="Batterie du casque"
           desc={(() => {
             const v = battery && (battery[deviceName] != null ? battery[deviceName] : Object.values(battery || {})[0]);
             return v != null
               ? 'Batterie actuelle : ' + v + ' % (lue depuis Android, comme dans les paramètres Bluetooth). Appuie sur ↻ Revérifier pour actualiser.'
-              : 'Branche ton casque en Bluetooth, puis ↻ Revérifier : Android met en cache le niveau que le casque diffuse (comme dans ses paramètres Bluetooth). Si ton casque n’en diffuse pas, ce sera au protocole du fabricant.';
+              : 'Branche ton casque en Bluetooth, puis ↻ Revérifier. Si le niveau ne s’affiche pas, ton casque n’en diffuse pas pour l’instant.';
           })()} />
-        <MatRow ui={ui} status="appareil" icon="👆" title="Gestes personnalisés" onOpen={() => openTab && openTab('touches')} desc="La page Touches de l’app gère les touches et raccourcis ; remapper les touches du casque lui-même demande le protocole du fabricant." />
+        <MatRow ui={ui} status="appareil" icon="👆" title="Gestes personnalisés" onOpen={() => openTab && openTab('touches')} desc="Se règle dans la page Touches de l’app. Les touches du casque lui-même : bientôt, via la connexion avancée." />
       </Card>
 
       <Card ui={ui} style={{ marginBottom: 12 }}>
         <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 6 }}>Qualité audio</Text>
-        <Text style={{ fontSize: 11, color: ui.g.sub, lineHeight: 16 }}>Le codec (SBC, AAC, LDAC…) est négocié automatiquement entre ton téléphone et le casque — c’est Android qui décide, pour toutes les applis. Déclic n’a pas à le changer.</Text>
+        <Text style={{ fontSize: 11, color: ui.g.sub, lineHeight: 16 }}>Gérée automatiquement par Android — rien à régler, ton casque utilise déjà la meilleure qualité possible.</Text>
       </Card>
     </View>
   );
@@ -528,13 +536,8 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, o
         </View>
         <Bar ui={ui} min={0} max={100} value={S.volume}
           onChange={(v) => {
-            if (v > 85 && S.volume <= 85) {
-              Alert.alert(
-                'Volume élevé',
-                'Au-delà de 85 %, le niveau peut dépasser 80 dB(A) (EN 50332, OMS 60/60). Ton plafond est à ' + S.maxVolume + ' %.',
-                [{ text: 'OK' }]
-              );
-            }
+            // 0.7.19 : plus d'Alert pendant le glissement (le dialogue natif vole le toucher
+            // et casse le drag sur Android) — le texte ambre sous la barre suffit.
             set({ volume: v });
             if (TrackPlayer && TrackPlayer.setVolume) TrackPlayer.setVolume(Math.min(v, S.maxVolume) / 100).catch(() => {});
           }} />
@@ -548,9 +551,8 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, o
           {/* 0.7.18 : plus de rouge permanent — à 100 % la barre prend la couleur du thème (l'utilisateur lisait « bloqué »). */}
           <Bar ui={ui} min={40} max={100} value={S.maxVolume}
             onChange={(v) => {
-              if (v > 85 && S.maxVolume <= 85) {
-                Alert.alert('Volume élevé', 'Au-delà de 85 %, le niveau peut dépasser 80 dB(A) (EN 50332, OMS 60/60).', [{ text: 'OK' }]);
-              }
+              // 0.7.19 : plus d'Alert ici non plus — c'est elle qui rendait le plafond
+              // « non réglable » au doigt (dialogue natif = drag interrompu à 85 %).
               set({ maxVolume: v });
             }} />
           <Text style={{ fontSize: 10, color: S.maxVolume > 85 ? '#d9a441' : ui.g.sub, marginTop: 4 }}>
@@ -603,6 +605,10 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
   const [newMood, setNewMood] = useState('Détente');
   const [importOpen, setImportOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  // 0.7.18.1 CORRECTIF GRAVE : l'état menuTrack avait été PERDU lors des edits (le bouton ⋯
+  // appelait setMenuTrack et la feuille lisait menuTrack sans déclaration) → ReferenceError
+  // au montage de MusiqueScreen = onglet Musique et chips Accueil « Continuer/Musique » morts.
+  const [menuTrack, setMenuTrack] = useState(null);
 
   // 0.7.16 (retour utilisateur) : recherche dans le catalogue (titre ou artiste),
   // combinée au filtre de mood — indispensable quand la bibliothèque grandit.
@@ -1165,7 +1171,8 @@ function TouchesScreen({ ui, S, set, requirePin, onBack, openTab }) {
 // État réel des fonctionnalités vs nos 3 objectifs (universalité, protection, musique locale).
 // Mis à jour À CHAQUE version — rien de simulé : 'fait' = testé en CI, 'partiel' = marche avec limites, 'a-venir' = bloqué/prévu.
 const FEAT_STATUS = [
-  ['Diagnostic BLE (services du casque)', 'partiel', '0.7.18 : si le SCAN est bloqué par MIUI, Déclic se connecte maintenant DIRECTEMENT à l’appairé par son adresse (sans scan). Si la connexion directe réussit, on lit les services = protocole débloqué'],
+  ['Démarrage sur Accueil', 'fait', '0.7.20 : l\'app s\'ouvre sur Accueil et rouvre la dernière page visitée'],
+  ['Diagnostic BLE (services du casque)', 'partiel', '0.7.20 : 3 leviers testés d’après la veille MIUI — scan SANS neverForLocation (ce drapeau filtre des annonces BLE sur Xiaomi), double connexion directe (autoConnect puis directe), batterie « Aucune restriction » dans la checklist. Si la connexion réussit, on lit les services = réglages fabricant débloqués'],
   ['Permissions BLE, Xiaomi inclus', 'fait', '0.7.7 : Localisation fine demandée aussi (sinon MIUI bloque le scan)'],
   ['Lecteur local (import, lecture, ±5 s)', 'fait', 'Boutons ±5 s dans le lecteur + barre de progression tactile ; erreurs de lecture affichées'],
   ['Pochettes (galerie + Internet)', 'fait', '0.7.18 : recherche Internet ACTIVÉE par défaut (le nom du morceau va à iTunes) + message visible quand rien n’est trouvé'],
@@ -1321,9 +1328,7 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
           </View>
           <Bar ui={ui} min={40} max={100} value={S.maxVolume}
             onChange={(v) => {
-              if (v > 85 && S.maxVolume <= 85) {
-                Alert.alert('Volume maximal élevé', 'Au-delà de 85 %, risque auditif (EN 50332-1/2, ITU-T H.870).', [{ text: "J'ai compris" }]);
-              }
+              // 0.7.19 : idem — plus d'Alert pendant le glissement (drag cassé à 85 %).
               set({ maxVolume: v });
               if (TrackPlayer && TrackPlayer.setVolume) TrackPlayer.setVolume(Math.min(S.volume, v) / 100).catch(() => {});
               // 0.7.18 CORRECTIF GRAVE : avant, cette barre écrivait dans S.limits.maxVolume — une clé
@@ -1539,7 +1544,8 @@ function AppComponent() {
   const [fatal, setFatal] = useState(null);
   const [bootNote, setBootNote] = useState('');
   const [S, setS] = useState(DEFAULT_STATE);
-  const [tab, setTab] = useState('appareil');
+  // 0.7.20 : l'app demarre sur ACCUEIL (l'ancien etat initial 'appareil' etait un reste)
+  const [tab, setTab] = useState('accueil');
   const tabHistRef = useRef([]);
   const tabRef = useRef(tab);
   tabRef.current = tab;
@@ -1642,6 +1648,10 @@ function AppComponent() {
       } catch (e) {}
     }
     setBleDiag({ busy: true, log: 'Bluetooth\u2026', services: null, battery: null, report: null });
+    // 0.7.20 (veille : Punch Through — « some Xiaomi devices need a short delay between
+    // checking permissions and starting a scan to avoid silent failures ») :
+    // pause de 800 ms entre l'octroi des permissions et le lancement du scan.
+    await new Promise((r) => setTimeout(r, 800));
     // 0.7.16 : le diagnostic ne peut JAMAIS rester bloqué sans réponse — garde-fou 30 s.
     const hardStop = setTimeout(() => {
       setBleDiag((s) => (s.busy ? { ...s, busy: false, log: (s.log || '') + '\n\n⏱ Interrompu après 30 s sans réponse — signale cette phrase à ton assistant.' } : s));
@@ -1677,14 +1687,22 @@ function AppComponent() {
           }) || bonded[0];
           if (!cand || !cand.address) return null;
           setBleDiag((s) => ({ ...s, log: 'Scan sans résultat — tentative de connexion DIRECTE à « ' + (cand.name || '?') + ' » (déjà appairé, sans scan)…' }));
-          const dev = await mgr.connectToDevice(cand.address, { autoConnect: true });
-          return { dev, how: 'connexion directe à l’appairé (sans scan)' };
+          // 0.7.20 (veille doc ble-plx) : autoConnect:true = l'OS attend que le casque émette
+          // à nouveau, sans timeout (fragile si le casque streame en audio classique et
+          // n'émet pas de trames BLE). On tente donc les DEUX modes.
+          try {
+            const dev = await mgr.connectToDevice(cand.address, { autoConnect: true });
+            return { dev, how: 'connexion directe à l’appairé (autoConnect)' };
+          } catch (e1) {
+            const dev2 = await mgr.connectToDevice(cand.address, { autoConnect: false });
+            return { dev: dev2, how: 'connexion directe à l’appairé (directe)' };
+          }
         } catch (e) { return null; }
       };
       let found = null; let fromScan = false;
       try {
         found = await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => { try { mgr.stopDeviceScan(); } catch (e) {} reject(new Error('Casque introuvable en BLE (recherche : oraimo / openloop / ' + (deviceName || '?') + '). Appareils BLE vus autour de toi : ' + ([...seen.keys()].slice(0, 12).join(', ') || 'AUCUN — checklist MIUI : 1) Localisation du téléphone ACTIVE (avec « Localisation précise » sur Android 12+), 2) économiseur de batterie désactivé pour Déclic (MIUI tue les scans), 3) Bluetooth coupé/recoupé, 4) casque en mode appairage. Déclic tente ensuite une CONNEXION DIRECTE aux appareils déjà appairés.'))); }, 15000);
+          const timer = setTimeout(() => { try { mgr.stopDeviceScan(); } catch (e) {} reject(new Error('Casque introuvable en BLE (recherche : oraimo / openloop / ' + (deviceName || '?') + '). Appareils BLE vus autour de toi : ' + ([...seen.keys()].slice(0, 12).join(', ') || 'AUCUN — checklist MIUI : 1) Localisation du téléphone ACTIVE (avec « Localisation précise » sur Android 12+), 2) Batterie → Déclic → « Aucune restriction » (Infos app → Batterie — MIUI bride les scans dès son niveau par défaut), 3) Bluetooth coupé/recoupé, 4) casque en mode appairage. Déclic tente ensuite une CONNEXION DIRECTE aux appareils déjà appairés.'))); }, 15000);
           mgr.startDeviceScan(null, null, (err, d) => {
             if (err) { clearTimeout(timer); try { mgr.stopDeviceScan(); } catch (e) {} reject(err); return; }
             if (d && (d.name || d.localName)) {
@@ -1794,11 +1812,18 @@ function AppComponent() {
           return s;
         });
       } catch (e) {}
+      // 0.7.20 : restaure la derniere page visitee (sinon on reste sur Accueil)
+      try {
+        const t = await AsyncStorage.getItem(TAB_KEY);
+        if (t && TAB_ORDER.includes(t)) setTab(t);
+      } catch (e) {}
       if (!done) { done = true; clearTimeout(watchdog); setReady(true); }
     })();
     return () => clearTimeout(watchdog);
   }, []);
   useEffect(() => { logBoot('état sauvegardé : ' + (Array.isArray(S.tracks) ? S.tracks.length : 0) + ' morceau(x)'); }, [ready]);
+  // 0.7.20 : memorise la derniere page (onglets, balayage et retour) pour la reouverture
+  useEffect(() => { try { AsyncStorage.setItem(TAB_KEY, tab).catch(() => {}); } catch (e) {} }, [tab]);
 
   // Initialisation du moteur audio : RETIRÉE DU DÉMARRAGE en 0.7.13.
   // 0.7.8 (dernière version qui s'est ouverte sur le téléphone de l'utilisateur)
@@ -1871,6 +1896,9 @@ function AppComponent() {
   }, [S.limits.pinEnabled]);
 
   async function confirmPin() {
+    // 0.7.20 (trouve par le SMASH TEST du harnais : double-tap sur Confirmer = fenetre
+    // deja fermee = pinPrompt null = crash). Toute action sur une fenetre fermee est ignoree.
+    if (!pinPrompt) return;
     if (pinPrompt.mode === 'set') {
       if (pinInput.length !== 4) { Alert.alert('Le PIN doit faire 4 chiffres.'); return; }
       if (SecureStore) {
