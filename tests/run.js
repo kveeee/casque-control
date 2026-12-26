@@ -252,7 +252,40 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
   }
   assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
 });
-T('app.json : version 0.7.14', () => { assert.strictEqual(appJson.expo.version, '0.7.14'); });
+T('app.json : version 0.7.15', () => { assert.strictEqual(appJson.expo.version, '0.7.15'); });
+T('0.7.15 : direction d animation corrigée (avance = entrée par la droite)', () => {
+  assert.ok(appSrc.includes('dir === -1 ? -80 : 80'), 'direction non inversée : le nouvel écran doit entrer par la droite en avançant');
+  assert.ok(!appSrc.includes('dir === -1 ? 80 : -80'), 'ancienne direction inversée encore présente');
+});
+T('0.7.15 : navigation par balayage horizontal entre onglets', () => {
+  assert.ok(appSrc.includes('tabSwipe'), 'PanResponder de balayage absent');
+  assert.ok(appSrc.includes('onMoveShouldSetPanResponder'), 'geste non déclaré');
+  assert.ok(appSrc.includes('TAB_ORDER[i + 1]') && appSrc.includes('TAB_ORDER[i - 1]'), 'changement d onglet par glissement absent');
+  assert.ok(appSrc.includes('{...tabSwipe.panHandlers}'), 'panHandlers non attaché au contenu');
+});
+T('0.7.15 : notification média + écran de veille (updateOptions avec capabilities)', () => {
+  assert.ok(appSrc.includes('TrackPlayer.updateOptions'), 'updateOptions absent : pas de notification média');
+  assert.ok(appSrc.includes('RNTPE.Capability') || appSrc.includes('Capability'), 'capabilities non déclarées');
+  assert.ok(appSrc.includes('argbFromHue'), 'couleur de notification non synchronisée au thème');
+});
+T('0.7.15 : volume débridé (plafond par défaut 100 %) + migration', () => {
+  assert.ok(appSrc.includes('maxVolume: 100'), 'le plafond par défaut bride encore le volume');
+  assert.ok(appSrc.includes('if (s.maxVolume === 85) s.maxVolume = 100'), 'migration de l ancien plafond 85 absente');
+});
+T('0.7.15 : bande de navigation du bas réduite', () => {
+  assert.ok(appSrc.includes('minHeight: 46'), 'hauteur des boutons non réduite');
+  assert.ok(!appSrc.includes('minHeight: 56'), 'ancienne hauteur encore présente');
+});
+T('0.7.15 : émoji talon (U+1F461) banni de App.js', () => {
+  assert.ok(!appSrc.includes('\u{1F460}') && !appSrc.includes('\u{1F461}'), 'émoji talon/sandale encore présent');
+  assert.ok(appSrc.includes('⌨️'), 'icône des touches non remplacée');
+});
+T('0.7.15 : déduplication des appareils dans le module natif', () => {
+  const fs2 = require('fs');
+  const kt = fs2.readFileSync('modules/casque-audio/android/src/main/java/expo/modules/casqueaudio/CasqueAudioModule.kt', 'utf8');
+  assert.ok(kt.includes('LinkedHashMap'), 'déduplication Kotlin absente (casques en double)');
+  assert.ok(kt.includes('lowercase()'), 'clé de regroupement par nom absente');
+});
 T('CRITIQUE (bug prouve par le piege 0.7.13) : click appele = click defini', () => {
   // En 0.7.13, le bloc expo-av a ete supprime AVEC sa definition de click() mais les
   // 5 appels (openTab, goBackTab, togglePlay, nextTrack, prevTrack) sont restes :

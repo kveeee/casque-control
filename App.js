@@ -15,6 +15,8 @@ const haptic = (ms) => { try { Vibration.vibrate(ms || 10); } catch (e) {} };
 // « ReferenceError: Property 'click' doesn't exist » (prouvé par le piège 0.7.13).
 // Le retour tactile reste assuré par haptic() à chaque site d'appel.
 const click = () => {};
+// Couleur de la notification média (0.7.15) : entier ARGB dérivé de la teinte du thème.
+const argbFromHue = (h) => { try { const { r, g, b } = hslRgb(h || 45, 55, 32); return (255 << 24) | (r << 16) | (g << 8) | b; } catch (e) { return 0xFF222222; } };
 // Ordre horizontal des onglets (pour l'animation directionnelle gauche/droite).
 const TAB_ORDER = ['accueil', 'musique', 'appareil', 'reglages'];
 
@@ -127,7 +129,9 @@ const DEFAULT_STATE = {
   bgGrad: 3,
   coverLookup: false,
   volume: 60,
-  maxVolume: 85,
+  // 0.7.15 : plafond par défaut relevé à 100 % (retour utilisateur : le volume était bridé).
+  // L'avertissement auditif (>85 %) reste affiché, mais rien n'est bloqué par défaut.
+  maxVolume: 100,
   anc: true,
   transparency: false,
   bindings: defaultBindings,
@@ -852,7 +856,7 @@ function TouchesScreen({ ui, S, set, requirePin, onBack }) {
   if (!draft) {
     return (
       <View>
-        <PageHead ui={ui} icon="👡" title="Touches" sub="Gestes et raccourcis configurables" onBack={onBack} />
+        <PageHead ui={ui} icon="⌨️" title="Touches" sub="Gestes et raccourcis configurables" onBack={onBack} />
         <Card ui={ui} style={{ marginBottom: 12 }}>
           <Text style={{ fontSize: 12, color: ui.g.sub }}>
             <Text style={{ color: ui.g.txt, fontWeight: '600' }}>Studio de programmation.</Text> Composez le geste, puis une séquence d'actions (macro) avec délais et répétitions.
@@ -1372,6 +1376,22 @@ function AppComponent() {
     click();
     setTab(prev || 'accueil');
   }, []);
+  // Navigation par balayage (0.7.15) : glisser le doigt horizontalement sur l'écran
+  // change d'onglet, comme dans les grandes apps de musique. Le geste horizontal est
+  // revendiqué seulement s'il domine nettement le geste vertical (les Sliders et le
+  // scroll vertical restent prioritaires).
+  const swipeTabRef = useRef({ tab, openTab });
+  swipeTabRef.current = { tab, openTab };
+  const tabSwipe = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (e, g) => Math.abs(g.dx) > 24 && Math.abs(g.dx) > Math.abs(g.dy) * 1.6,
+    onPanResponderRelease: (e, g) => {
+      const { tab: cur, openTab: ot } = swipeTabRef.current;
+      const i = TAB_ORDER.indexOf(cur);
+      if (i < 0) return;
+      if (g.dx <= -24 && i < TAB_ORDER.length - 1) ot(TAB_ORDER[i + 1]);
+      else if (g.dx >= 24 && i > 0) ot(TAB_ORDER[i - 1]);
+    },
+  }), []);
   // Transition « paquet de cartes » : l'écran arrive D'EN HAUT et se pose sur la pile
   // (avant) ou remonte du bas de la pile (retour), avec fondu. Material 3.
   const tabFade = useRef(new Animated.Value(1)).current;
@@ -1379,7 +1399,10 @@ function AppComponent() {
   useEffect(() => {
     const dir = tabDirRef.current || 1;
     tabFade.setValue(0);
-    tabSlide.setValue(dir === -1 ? 80 : -80);
+    // 0.7.15 : direction CORRIGÉE (retour utilisateur « l'animation est inversée »).
+    // Avancer (dir=1, onglet plus à droite) : le nouvel écran entre PAR LA DROITE.
+    // Reculer (dir=-1) : il entre par la gauche, comme on revient sur la pile.
+    tabSlide.setValue(dir === -1 ? -80 : 80);
     const anim = Animated.parallel([
       Animated.timing(tabFade, { toValue: 1, duration: 240, useNativeDriver: true }),
       Animated.timing(tabSlide, { toValue: 0, duration: 240, useNativeDriver: true }),
@@ -1523,7 +1546,13 @@ function AppComponent() {
     (async () => {
       try {
         const raw = await AsyncStorage.getItem(STORAGE_KEY);
-        if (raw) setS((prev) => ({ ...prev, ...JSON.parse(raw) }));
+        if (raw) setS((prev) => {
+          const s = { ...prev, ...JSON.parse(raw) };
+          // 0.7.15 : migration unique — 85 était l'ANCIEN plafond imposé par défaut,
+          // pas un choix de l'utilisateur ; on le débride à 100 %.
+          if (s.maxVolume === 85) s.maxVolume = 100;
+          return s;
+        });
       } catch (e) {}
       if (!done) { done = true; clearTimeout(watchdog); setReady(true); }
     })();
@@ -1632,6 +1661,20 @@ function AppComponent() {
       try {
         // Sécurité : si l'init du démarrage a raté, on retente juste avant de jouer.
         await TrackPlayer.setupPlayer().catch(() => {});
+        // Notification média + écran de veille (0.7.15, retour utilisateur : aucun contrôle
+        // sur l'écran verrouillé). updateOptions déclare les boutons du lecteur système.
+        try {
+          const Cap = (RNTPE && RNTPE.Capability) || {};
+          const caps = [Cap.Play, Cap.Pause, Cap.SkipToNext, Cap.SkipToPrevious, Cap.SeekTo].filter((x) => x != null);
+          if (TrackPlayer.updateOptions && caps.length) {
+            await TrackPlayer.updateOptions({
+              capabilities: caps,
+              compactCapabilities: caps.slice(0, 4),
+              notificationCapabilities: caps.slice(0, 4),
+              color: argbFromHue(ui.hue),
+            });
+          }
+        } catch (e) {}
         // Fichier mort (cache effacé par Android) : message clair au lieu d'un échec silencieux.
         if (FileSystem) {
           const inf = await FileSystem.getInfoAsync(t.url).catch(() => null);
@@ -1893,8 +1936,13 @@ function AppComponent() {
       const key = title.toLowerCase().slice(0, 12);
       const hit = res.find((x) => (x.trackName || '').toLowerCase().indexOf(key) >= 0) || res[0];
       if (hit && hit.artworkUrl100) return hit.artworkUrl100.replace('100x100', '600x600');
-    } catch (e) {}
-    return null;
+      return null;
+    } catch (e) {
+      // 0.7.15 : une erreur RÉSEAU ne doit plus être confondue avec « pochette absente ».
+      const err = new Error(String((e && e.message) || e));
+      err.network = true;
+      throw err;
+    }
   }, []);
 
   const pickCover = useCallback(async () => {
@@ -1917,9 +1965,17 @@ function AppComponent() {
       { text: 'Choisir une image', onPress: pickCover },
       { text: 'Rechercher', onPress: async () => {
         setCoverBusy(true);
-        const u = await fetchCover(player.track);
+        let u = null; let netErr = null;
+        try {
+          u = await fetchCover(player.track);
+          if (!u && player.track.artist) {
+            // 2ᵉ tentative : titre seul (l'artiste importé est parfois mal reconnu).
+            u = await fetchCover({ ...player.track, artist: '' });
+          }
+        } catch (e) { netErr = e; }
         setCoverBusy(false);
         if (u) setCoverUrl(u);
+        else if (netErr && netErr.network) Alert.alert('Connexion impossible', 'La recherche Internet a échoué : ' + netErr.message + '\n\nVérifie le Wi-Fi ou les données mobiles, puis réessaie.');
         else Alert.alert('Introuvable', 'Aucune pochette trouvée pour ce titre. Tu peux choisir une image à la place.');
       } },
     ]);
@@ -1929,10 +1985,17 @@ function AppComponent() {
     let dead = false;
     setCoverUrl(null);
     if (S.coverLookup && player.track && player.track.title && !player.track.coverUri) {
-      fetchCover(player.track).then((u) => { if (!dead && u) setCoverUrl(u); });
+      fetchCover(player.track).then((u) => { if (!dead && u) setCoverUrl(u); }).catch(() => {});
     }
     return () => { dead = true; };
   }, [player.track, S.coverLookup, fetchCover]);
+
+  // 0.7.15 (retour utilisateur) : quand on change le thème de l'app, la notification
+  // média et l'écran de veille suivent la même couleur — en continu, pendant la lecture.
+  useEffect(() => {
+    if (!TrackPlayer || !TrackPlayer.updateOptions || !player.track) return;
+    TrackPlayer.updateOptions({ color: argbFromHue(ui.hue) }).catch(() => {});
+  }, [ui.hue, player.track]);
 
   function resetAll() {
     Alert.alert('Réinitialiser', 'Effacer réglages, touches et bibliothèque ?', [
@@ -2037,8 +2100,8 @@ function AppComponent() {
           </TouchableOpacity>
         </View>
 
-        <Animated.View style={{ flex: 1, opacity: tabFade, transform: [{ translateX: tabSlide }] }}>
-          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 190 }}>
+        <Animated.View style={{ flex: 1, opacity: tabFade, transform: [{ translateX: tabSlide }] }} {...tabSwipe.panHandlers}>
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 170 }}>
             {screens[tab]}
           </ScrollView>
         </Animated.View>
@@ -2073,7 +2136,7 @@ function AppComponent() {
         <View style={[st.tabBar, { backgroundColor: ui.g.c2, borderColor: ui.g.line }]}>
           {tabs.map((tb) => (
             <TouchableOpacity key={tb.id} style={st.tabBtn} onPress={() => openTab(tb.id)} accessibilityLabel={'Onglet ' + tb.label}>
-              <Text style={{ fontSize: 17, color: tab === tb.id ? ui.a.text : ui.g.icon }}>{tb.icon}</Text>
+              <Text style={{ fontSize: 15, color: tab === tb.id ? ui.a.text : ui.g.icon }}>{tb.icon}</Text>
               <Text style={{ fontSize: 10, color: tab === tb.id ? ui.a.text : ui.g.icon }}>{tb.label}</Text>
             </TouchableOpacity>
           ))}
@@ -2176,10 +2239,11 @@ const st = StyleSheet.create({
   progressFill: { height: 8, borderRadius: 4 },
   progressTrackSm: { height: 4, borderRadius: 2, overflow: 'hidden', marginTop: 4 },
   progressFillSm: { height: 4, borderRadius: 2 },
-  miniPlayer: { position: 'absolute', bottom: 76, left: 12, right: 12, flexDirection: 'row', alignItems: 'center', borderRadius: 16, borderWidth: 1, padding: 10 },
+  miniPlayer: { position: 'absolute', bottom: 66, left: 12, right: 12, flexDirection: 'row', alignItems: 'center', borderRadius: 16, borderWidth: 1, padding: 10 },
   miniIcon: { width: 34, height: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  tabBar: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', borderTopWidth: 1, paddingTop: 8, paddingBottom: 20 },
-  tabBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 56, borderRadius: 12, marginHorizontal: 4 },
+  // 0.7.15 : bande de navigation réduite (retour utilisateur : elle empiétait sur le lecteur).
+  tabBar: { position: 'absolute', bottom: 0, left: 0, right: 0, flexDirection: 'row', borderTopWidth: 1, paddingTop: 5, paddingBottom: 12 },
+  tabBtn: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 46, borderRadius: 12, marginHorizontal: 4 },
   modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.65)', alignItems: 'center', justifyContent: 'center', padding: 24 },
   modalCard: { borderRadius: 16, borderWidth: 1, padding: 20, width: '100%', maxWidth: 340 },
   pinInput: { borderWidth: 1, borderRadius: 10, padding: 10, fontSize: 22, textAlign: 'center', letterSpacing: 8 },

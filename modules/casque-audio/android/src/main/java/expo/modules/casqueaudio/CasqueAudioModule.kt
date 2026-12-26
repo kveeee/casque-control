@@ -38,7 +38,11 @@ class CasqueAudioModule : Module() {
 
   private fun listOutputs(): List<Map<String, Any>> {
     val am = audioManager ?: return emptyList()
-    val out = ArrayList<Map<String, Any>>()
+    // 0.7.15 : déduplication. Android renvoie le MÊME casque physique une fois par profil
+    // (A2DP + SCO/BLE), parfois avec des AudioDeviceInfo distincts — d'où « oraimo ×2 »
+    // et les autres appareils ×3 vus par l'utilisateur. On regroupe par nom de produit
+    // et on garde la ligne la plus représentative (Bluetooth > filaire > autre).
+    val byName = LinkedHashMap<String, Map<String, Any>>()
     for (d in am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
       val isBt = d.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
         d.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
@@ -52,9 +56,15 @@ class CasqueAudioModule : Module() {
       row["type"] = d.type
       row["bluetooth"] = isBt
       row["wired"] = isWired
-      out.add(row)
+      val key = (row["name"] as String).trim().lowercase()
+      val prev = byName[key]
+      val prevBt = prev?.get("bluetooth") == true
+      val prevWired = prev?.get("wired") == true
+      if (prev == null || (isBt && !prevBt) || (!isBt && isWired && !prevBt && !prevWired)) {
+        byName[key] = row
+      }
     }
-    return out
+    return ArrayList(byName.values)
   }
 
   private fun startWatch() {
