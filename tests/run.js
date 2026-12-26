@@ -252,7 +252,19 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
   }
   assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
 });
-T('app.json : version 0.7.13', () => { assert.strictEqual(appJson.expo.version, '0.7.13'); });
+T('app.json : version 0.7.14', () => { assert.strictEqual(appJson.expo.version, '0.7.14'); });
+T('CRITIQUE (bug prouve par le piege 0.7.13) : click appele = click defini', () => {
+  // En 0.7.13, le bloc expo-av a ete supprime AVEC sa definition de click() mais les
+  // 5 appels (openTab, goBackTab, togglePlay, nextTrack, prevTrack) sont restes :
+  // chaque pression de bouton levait ReferenceError "Property 'click' doesn't exist".
+  const calls = (appSrc.match(/\bclick\(\)/g) || []).length;
+  assert.ok(calls > 0, 'les sites d appel click() ont disparu (regression feedback)');
+  const defined = /(^|\n)\s*(const|let|var|function)\s+click\s*[=(]/.test(appSrc);
+  assert.ok(defined, 'click() est appele ' + calls + ' fois mais NUL PART defini : ReferenceError garantue au premier appui');
+  const iDef = appSrc.search(/(^|\n)\s*(const|let|var|function)\s+click\s*[=(]/);
+  const iFirstCall = appSrc.indexOf('click();');
+  assert.ok(iDef >= 0 && iDef < iFirstCall, 'la definition de click doit preceder le premier appel (ordre de lecture du module)');
+});
 T('CRITIQUE (bug 0.7.9-0.7.11) : tout module requis existe dans package.json/node_modules', () => {
   // Si un require vise un paquet absent, Metro abandonne la dependance dans la table du
   // bundle en gardant les indices du code : TOUTES les resolutions suivantes sont decalees

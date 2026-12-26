@@ -9,6 +9,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Feedback haptique léger (Material 3) — silencieux si indisponible.
 const haptic = (ms) => { try { Vibration.vibrate(ms || 10); } catch (e) {} };
+// Clic sonore retiré en 0.7.13 (le paquet audio natif a été éliminé du démarrage). Le no-op ci-dessous
+// est OBLIGATOIRE : 5 appels existent (openTab, goBackTab, togglePlay, nextTrack,
+// prevTrack) — sans cette définition, chaque pression de bouton levait
+// « ReferenceError: Property 'click' doesn't exist » (prouvé par le piège 0.7.13).
+// Le retour tactile reste assuré par haptic() à chaque site d'appel.
+const click = () => {};
 // Ordre horizontal des onglets (pour l'animation directionnelle gauche/droite).
 const TAB_ORDER = ['accueil', 'musique', 'appareil', 'reglages'];
 
