@@ -83,6 +83,9 @@ const stubs = {
   'expo-sharing': { isAvailableAsync: async () => true, shareAsync: async () => {} },
   'expo-secure-store': { getItemAsync: async () => null, setItemAsync: async () => {} },
   'expo-linear-gradient': { LinearGradient: (p) => (p && p.children) ? React.createElement(React.Fragment, null, p.children) : null },
+  // 0.7.25 : slider NATIF — le harnais ne peut pas rendre un composant natif ; stub qui
+  // rend un View vide (le comportement tactile n est PAS testé ici, seulement le montage).
+  '@react-native-community/slider': { __esModule: true, default: (p) => null },
   'react-native-track-player': makeTP(),
   'react-native-ble-plx': RNContext.bleFail ? { BleManager: class { state(){ return Promise.resolve('poweredOff'); } } } : { BleManager: class { state(){ return Promise.resolve('poweredOn'); } startDeviceScan(){} stopDeviceScan(){} connectToDevice(){ return Promise.reject(new Error('x')); } destroy(){} } },
 };

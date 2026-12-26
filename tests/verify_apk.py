@@ -33,13 +33,19 @@ def main():
     check('BLUETOOTH_SCAN present dans le manifeste', in_manifest('BLUETOOTH_SCAN'))
     check('ACCESS_FINE_LOCATION present dans le manifeste', in_manifest('ACCESS_FINE_LOCATION'))
     check('isLocationEnabled dans le dex (detection du service Position)', b'isLocationEnabled' in dex)
+    # 0.7.25 : le slider NATIF doit etre reellement lie dans l'APK (sinon les curseurs
+    # seraient invisibles/morts : retour « tout est fixe »).
+    check('slider natif (com.reactnativecommunity.slider) lie dans le dex',
+          b'com/reactnativecommunity/slider' in dex or b'com.reactnativecommunity.slider' in dex)
     bundle = z.read('assets/index.android.bundle')
     def in_bundle(s):
         return s.encode('utf-8') in bundle or s.encode('utf-16-le') in bundle
     check('piège JS « Erreur de démarrage » dans le bundle', in_bundle('Erreur de démarrage'))
     for s in ['Diagnostic du casque', 'Tester la connexion au casque', 'Aucune restriction',
               'Ton son, ton casque, tes moods', 'Démarrage sur Accueil', 'cc_last_tab_v1',
-              'CAUSE TROUVÉE', 'Déverrouiller maintenant']:
+              'CAUSE TROUVÉE', 'Déverrouiller maintenant',
+              # 0.7.25 : curseurs natifs + BLE déjà-connecté-réutilisé + appairés affichés
+              'Appairés au téléphone', 'connexion DÉJÀ établie']:
         check('chaîne présente dans le bundle : %s' % s, in_bundle(s))
     for s in ['phase 0.7', 'EN 50332']:
         check('chaîne retirée absente du bundle : %s' % s, not in_bundle(s))

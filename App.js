@@ -6,6 +6,8 @@ import {
   Linking, Vibration, Animated,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+// 0.7.25 : slider NATIF (composant standard Android) — voir le commentaire au-dessus de Bar.
+import Slider from '@react-native-community/slider';
 
 // Feedback haptique léger (Material 3) — silencieux si indisponible.
 const haptic = (ms) => { try { Vibration.vibrate(ms || 10); } catch (e) {} };
@@ -241,77 +243,28 @@ function Sw({ ui, checked, onChange, disabled }) {
   );
 }
 
-// 0.7.24 CAUSE RACINE du retour « tout est fixé » (EQ, plafond, volume, quotas) : la
-// largeur ne venait QUE de onLayout — sous la nouvelle architecture RN (Fabric, Xiaomi),
-// onLayout peut arriver tard ou avec une largeur nulle, et alors `if (!widthRef.current)
-// return` rendait CHAQUE curseur totalement INERT au doigt. Correctif : mesure de secours
-// measureInWindow au moment du toucher, dernier appui rejoué une fois la largeur connue,
-// position posée aussi au relâchement (simple appui = saut), refus de céder le glissement
-// au défilement vertical, et zone tactile élargie (hitSlop) sans changer le dessin.
+// 0.7.25 DÉCISION FINALE sur les curseurs : le composant maison (PanResponder + mesure de
+// largeur) a échoué TROIS fois sur le terrain (0.7.21 « c'est un mytho », 0.7.24 « le curseur
+// ne passe pas ») alors que le seek-bar du lecteur, LUI, fonctionne. Règle de reprise :
+// un composant tactile qui échoue 3 fois = le REMPLACER par le composant natif standard.
+// Bar est désormais un wrapper du slider Android officiel (@react-native-community/slider,
+// 4.5.5 — version recommandée par Expo SDK 52) : le drag est géré par Android lui-même,
+// plus aucun calcul de position dans notre code. Mêmes props qu'avant : aucun point
+// d'appel (EQ, plafond ×2, volume, quotas) ne change.
 function Bar({ ui, value, min, max, step, onChange, disabled, color }) {
-  const trackRef = useRef(null);
-  const widthRef = useRef(0);
-  const pageXRef = useRef(0);
-  const lastEvtRef = useRef(null);
-  const pan = useRef();
-  pan.current = { value, min, max, step: step || 1, onChange, disabled };
-  const measure = () => {
-    try {
-      if (trackRef.current && trackRef.current.measureInWindow) {
-        trackRef.current.measureInWindow((x, y, w) => {
-          if (w > 0) {
-            pageXRef.current = x;
-            const had = widthRef.current;
-            widthRef.current = w;
-            if (!had && lastEvtRef.current) handle(lastEvtRef.current); // rejoue l’appui resté sans effet
-          }
-        });
-      }
-    } catch (e) {}
-  };
-  const resp = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => !pan.current.disabled,
-      onMoveShouldSetPanResponder: () => !pan.current.disabled,
-      onPanResponderGrant: (e) => handle(e),
-      onPanResponderMove: (e) => handle(e),
-      // 0.7.24 : un simple APPUI (sans glisser) positionne aussi le curseur.
-      onPanResponderRelease: (e) => handle(e),
-      // 0.7.24 : le défilement vertical de la page ne vole plus le glissement en cours.
-      onPanResponderTerminationRequest: () => false,
-    })
-  ).current;
-  function handle(e) {
-    const p = pan.current;
-    if (p.disabled) return;
-    lastEvtRef.current = e;
-    let w = widthRef.current;
-    if (!w) { measure(); w = widthRef.current; }
-    if (!w) return; // mesure en cours : l’appui sera rejoué par measure()
-    // locationX d’abord ; s’il est indisponible (cas Fabric), position absolue - bord de la piste.
-    const ne = (e && e.nativeEvent) || {};
-    let x = (typeof ne.locationX === 'number' && ne.locationX >= 0)
-      ? ne.locationX
-      : (typeof ne.pageX === 'number' ? ne.pageX - pageXRef.current : NaN);
-    if (typeof x !== 'number' || isNaN(x)) return;
-    x = Math.min(Math.max(x, 0), w);
-    let v = p.min + (x / w) * (p.max - p.min);
-    v = Math.round(v / p.step) * p.step;
-    v = Math.min(p.max, Math.max(p.min, v));
-    v = Math.round(v * 10) / 10;
-    if (v !== p.value) p.onChange(v);
-  }
-  const pct = ((value - min) / (max - min)) * 100;
   return (
-    <View
-      ref={trackRef}
-      {...resp}
-      hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}
-      onLayout={(e) => { if (e.nativeEvent.layout.width > 0) { widthRef.current = e.nativeEvent.layout.width; measure(); } }}
-      style={[st.barTrack, { backgroundColor: ui.g.chip, opacity: disabled ? 0.4 : 1 }]}
-    >
-      <View style={[st.barFill, { backgroundColor: color || ui.a.mid, width: pct + '%' }]} />
-    </View>
+    <Slider
+      style={{ height: 40 }}
+      minimumValue={min}
+      maximumValue={max}
+      step={step || 1}
+      value={value}
+      disabled={!!disabled}
+      minimumTrackTintColor={color || ui.a.mid}
+      maximumTrackTintColor={ui.g.chip}
+      thumbTintColor={color || ui.a.mid}
+      onValueChange={onChange}
+    />
   );
 }
 
@@ -419,7 +372,7 @@ function PageHead({ ui, icon, title, sub, onBack }) {
   );
 }
 
-function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, openTab, bleDiag, runBleDiag, battery }) {
+function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, openTab, bleDiag, runBleDiag, battery, bonded }) {
   const list0 = (outputs || []).length ? outputs : (connected ? [{ name: deviceName || 'Casque', type: 'A2DP', bluetooth: true }] : []);
   // 0.7.20 (retour utilisateur : des appareils apparaissent 2-3 fois — comportement MIUI
   // documenté, la pile garde l'historique des appairages) : dédoublonnage par nom+type.
@@ -454,6 +407,27 @@ function AppareilScreen({ ui, connected, deviceName, outputs, refresh, busy, ope
         </TouchableOpacity>
       </Card>
 
+
+      {/* 0.7.25 : la vraie liste des appareils APPAIRÉS au téléphone (module natif
+          bondedBluetooth) — preuve permanente, plus seulement pendant le diagnostic. */}
+      <Card ui={ui} style={{ marginBottom: 12 }}>
+        <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 6 }}>{'🤝'} Appairés au téléphone</Text>
+        {(bonded || []).length === 0 ? (
+          <Text style={{ fontSize: 12, color: ui.g.sub, lineHeight: 18 }}>Aucun appareil appairé trouvé. Appaire ton casque dans les réglages Bluetooth du téléphone, puis appuie sur « Revérifier ».</Text>
+        ) : bonded.map((b, i) => {
+          const isTarget = !!deviceName && String(b.name || '').toLowerCase().includes(deviceName.toLowerCase());
+          return (
+            <View key={i} style={[st.rowStart, { paddingVertical: 6 }]}>
+              <Text style={{ fontSize: 16, marginRight: 8 }}>{isTarget ? '🎧' : '📡'}</Text>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 13, color: ui.g.txt }} numberOfLines={1}>{b.name || 'Appareil'}</Text>
+                <Text style={{ fontSize: 11, color: ui.g.sub }} numberOfLines={1}>{isTarget ? 'Cible du diagnostic Déclic' : (b.address || '')}</Text>
+              </View>
+              {isTarget ? <View style={[st.dot, { backgroundColor: ui.a.text }]} /> : null}
+            </View>
+          );
+        })}
+      </Card>
 
       <Card ui={ui} style={{ marginBottom: 12 }}>
         <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt, marginBottom: 4 }}>{'\ud83d\udd2c'} Diagnostic du casque</Text>
@@ -701,17 +675,39 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
   // appelait setMenuTrack et la feuille lisait menuTrack sans déclaration) → ReferenceError
   // au montage de MusiqueScreen = onglet Musique et chips Accueil « Continuer/Musique » morts.
   const [menuTrack, setMenuTrack] = useState(null);
+  // 0.7.25 (retour : « 3000 sons, comment je m'y retrouve ») : tri du catalogue.
+  // 'ajout' = ordre de la bibliothèque (défaut) — le tri n'est qu'une VUE, l'ordre stocké
+  // est préservé (les ↑↓ du menu réordonnent l'ordre stocké, lui).
+  const [tri, setTri] = useState('ajout');
 
   // 0.7.16 (retour utilisateur) : recherche dans le catalogue (titre ou artiste),
   // combinée au filtre de mood — indispensable quand la bibliothèque grandit.
-  const filtered = S.tracks.filter((t) => {
-    if (moodFilter && t.mood !== moodFilter) return false;
-    if (q) {
-      const s = q.toLowerCase();
-      if (!(((t.title || '') + ' ' + (t.artist || '')).toLowerCase().includes(s))) return false;
-    }
-    return true;
-  });
+  // 0.7.25 : + tri (A→Z, Z→A, favoris d'abord).
+  const filtered = (() => {
+    const base = S.tracks.filter((t) => {
+      if (moodFilter && t.mood !== moodFilter) return false;
+      if (q) {
+        const s = q.toLowerCase();
+        if (!(((t.title || '') + ' ' + (t.artist || '')).toLowerCase().includes(s))) return false;
+      }
+      return true;
+    });
+    if (tri === 'az') return [...base].sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'fr'));
+    if (tri === 'za') return [...base].sort((a, b) => String(b.title || '').localeCompare(String(a.title || ''), 'fr'));
+    if (tri === 'fav') return [...base].sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0));
+    return base;
+  })();
+
+  // 0.7.25 : réordonner l'ordre STOCKÉ de la bibliothèque (monter/descendre d'un cran).
+  const moveTrack = (t, dir) => {
+    const idx = S.tracks.findIndex((x) => x.id === t.id);
+    const to = idx + dir;
+    if (idx < 0 || to < 0 || to >= S.tracks.length) return;
+    const arr = [...S.tracks];
+    const [m] = arr.splice(idx, 1);
+    arr.splice(to, 0, m);
+    set({ tracks: arr });
+  };
 
   async function importFiles() {
     if (!DocumentPicker || !DocumentPicker.getDocumentAsync) {
@@ -782,6 +778,12 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
           placeholderTextColor={ui.g.sub}
           style={{ flex: 1, fontSize: 14, color: ui.g.txt, paddingVertical: 6 }}
         />
+        {/* 0.7.25 : tri du catalogue — vue seulement, l'ordre stocké ne bouge pas. */}
+        <View style={[st.chipWrap, { marginBottom: 10 }]}>
+          {[['ajout', "▸ Ordre d’ajout"], ['az', 'A → Z'], ['za', 'Z → A'], ['fav', "♥ Favoris d’abord"]].map(([k, label]) => (
+            <Chip key={k} ui={ui} active={tri === k} onPress={() => setTri(k)}>{label}</Chip>
+          ))}
+        </View>
         {q ? (
           <TouchableOpacity onPress={() => setQ('')} accessibilityLabel="Effacer la recherche">
             <Text style={{ color: ui.g.sub, fontSize: 15, paddingHorizontal: 6 }}>✕</Text>
@@ -932,6 +934,8 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
               { icon: '▶️', label: 'Lire maintenant', fn: () => play(menuTrack) },
               { icon: '⏭', label: 'Lire ensuite', fn: () => queueAdd && queueAdd(menuTrack, 'next') },
               { icon: '🔚', label: 'Lire à la fin', fn: () => queueAdd && queueAdd(menuTrack, 'end') },
+              { icon: '⬆️', label: "Monter dans l’ordre de la bibliothèque", fn: () => moveTrack(menuTrack, -1) },
+              { icon: '⬇️', label: "Descendre dans l’ordre de la bibliothèque", fn: () => moveTrack(menuTrack, 1) },
               { icon: '♥️', label: (menuTrack && menuTrack.fav) ? 'Retirer des favoris' : 'Ajouter aux favoris', fn: () => set({ tracks: S.tracks.map((x) => (x.id === menuTrack.id ? { ...x, fav: !x.fav } : x)) }) },
               { icon: '🗑️', label: 'Supprimer de la bibliothèque', danger: true, fn: () => set({ tracks: S.tracks.filter((x) => x.id !== menuTrack.id) }) },
             ].map((a) => (
@@ -1265,11 +1269,13 @@ function TouchesScreen({ ui, S, set, requirePin, onBack, openTab }) {
 const FEAT_STATUS = [
   ['Démarrage sur Accueil', 'fait', '0.7.20 : l\'app s\'ouvre sur Accueil et rouvre la dernière page visitée'],
   ['Diagnostic BLE (services du casque)', 'partiel', '0.7.24 DIRECT-FIRST : le casque APPAIRÉ streame en Bluetooth Classique et cesse d’émettre en BLE — le scan pouvait ne rien voir alors que tout allait bien. Le diagnostic lit d’abord la liste des appareils appairés, connecte DIRECTEMENT le casque reconnu par son adresse (sans scan), et ne lance le scan 15 s qu’en secours. + correctif 0.7.23 (état « PoweredOn » de ble-plx 3.x comparé SANS sensibilité à la casse : le diagnostic se bloquait TOUJOURS avant de scanner) + leviers 0.7.21-0.7.22 (scan LOW_LATENCY, tentatives bornées, détection Position, rapport partageable sur TOUTES les sorties). Si la connexion réussit, on lit les services = réglages fabricant débloqués'],
-  ['Curseurs réglables (EQ, plafond, volume, quotas)', 'fait', '0.7.24 : CAUSE RACINE du « tout est fixé » corrigée — la largeur du curseur ne venait QUE de onLayout (nulle ou tardive sous la nouvelle architecture RN) : chaque curseur était inerte au doigt. Mesure de secours au toucher, appui simple = positionner, glissement protégé du défilement, zone tactile élargie'],
+  ['Curseurs réglables (EQ, plafond, volume, quotas)', 'fait', '0.7.25 : le curseur maison (échoué 3 fois sur le terrain : « mytho », « tout est fixé », « le curseur ne passe pas ») est REMPLACÉ par le slider NATIF Android (@react-native-community/slider 4.5.5, version Expo SDK 52) — le drag est géré par Android lui-même, pouce visible, mise à jour pendant le glissement. Aucun calcul de position dans notre code'],
   ['Égaliseur sur bandes réelles du téléphone', 'fait', '0.7.24 : l’écran affiche les VRAIES bandes et la VRAIE plage du matériel (souvent 5 bandes, ex. ±15 dB) au lieu de 6 bandes fixes dont une perdue ; presets rééchantillonnés sur les bandes réelles ; gains sauvegardés migrés automatiquement. L’EQ agit sur le son lu par Déclic pendant une lecture'],
+  ['Catalogue trié et réordonnable', 'fait', '0.7.25 : tri du catalogue (ordre d’ajout, A→Z, Z→A, favoris d’abord — vue seulement, l’ordre stocké ne bouge pas) + réordonner chaque morceau (↑↓ dans le menu ⋯) + recherche toujours en haut de Musique'],
+  ['Appairés affichés en permanence', 'fait', '0.7.25 : la vraie liste des appareils appairés au téléphone (module natif bondedBluetooth) est visible dans Appareil, avec la cible du diagnostic marquée — avant, elle n’apparaissait que pendant le diagnostic'],
   ['Permissions BLE, Xiaomi inclus', 'fait', '0.7.7 : Localisation fine demandée aussi (sinon MIUI bloque le scan)'],
   ['Lecteur local (import, lecture, ±5 s)', 'fait', 'Boutons ±5 s dans le lecteur + barre de progression tactile ; erreurs de lecture affichées'],
-  ['Pochettes (galerie + Internet)', 'fait', '0.7.18 : recherche Internet ACTIVÉE par défaut (le nom du morceau va à iTunes) + message visible quand rien n’est trouvé'],
+  ['Pochettes (galerie + Internet)', 'fait', '0.7.18 : recherche Internet ACTIVÉE par défaut ; 0.7.25 : 3 tentatives (titre nettoyé + artiste, titre brut du fichier, artiste seul) — une seule requête échouait souvent'],
   ['Fichiers importés stockés en dur (survivent aux mises à jour)', 'partiel', '0.7.7 : les NOUVEAUX imports sont copiés en zone durable ; les anciens (cache) doivent être réimportés une fois'],
   ['Protection auditive (plafond volume, quota 60/60)', 'fait', '0.7.18 CORRECTIF GRAVE : le curseur des Réglages écrivait dans une clé jamais lue (contrôle mort) — réparé, le plafond est réellement réglable'],
   ['Sauvegarde / restauration JSON', 'partiel', 'Export + import OK ; les fichiers audio ne sont pas copiés (chemins seulement)'],
@@ -1839,6 +1845,20 @@ function AppComponent() {
       // 0.7.18 CONTORNEMENT DU SCAN (retour utilisateur : le scan ne voit RIEN sur son Xiaomi) :
       // si le scan échoue, on se connecte DIRECTEMENT à un appareil déjà APPAIRÉ par son adresse
       // MAC — pas de scan, pas de Localisation, rien à accorder à MIUI.
+      // 0.7.25 LEÇON DU RAPPORT TERRAIN (« Device ? is already connected ») : la connexion
+      // directe RÉUISSAIT, puis notre code l'annulait au lieu de la réutiliser (et ble-plx
+      // lui-même annule une connexion existante dans son connectToDevice). Règle : « déjà
+      // connecté » = SUCCÈS — on récupère la connexion existante, JAMAIS un échec.
+      const grabConnected = async (addr) => {
+        try {
+          if (!addr) return null;
+          const on = await mgr.isDeviceConnected(addr).catch(() => false);
+          if (!on) return null;
+          const devs = await mgr.devices([addr]).catch(() => []);
+          if (devs && devs.length) return { dev: devs[0], how: 'connexion DÉJÀ établie — récupérée sans rien annuler' };
+        } catch (e) {}
+        return null;
+      };
       const tryDirectConnect = async (candPre) => {
         try {
           if (!bonded.length) return null;
@@ -1853,17 +1873,28 @@ function AppComponent() {
           // à nouveau, SANS TIMEOUT (l'appel peut pendre indéfiniment si le casque streame en
           // audio classique). 0.7.21 : chaque tentative est BORNÉE, et l'étape est affichée.
           triedAddress = cand.address;
+          // 0.7.25 : si déjà connecté (tentative précédente réussie), on RÉUTILISE.
+          const already = await grabConnected(cand.address);
+          if (already) { step('Connexion DÉJÀ établie — récupérée sans rien annuler.'); return already; }
           try {
-            const dev = await withTimeout(mgr.connectToDevice(cand.address, { autoConnect: true }), 12000, 'autoConnect');
+            const dev = await withTimeout(mgr.connectToDevice(cand.address, { autoConnect: true }), 20000, 'autoConnect');
             return { dev, how: 'connexion directe à l’appairé (autoConnect)' };
           } catch (e1) {
-            // 0.7.21 (veille ble-plx #271 / #1288) : une tentative pendante jamais annulée
-            // fait échouer la suivante (DeviceAlreadyConnected / GATT en limbo) -> on ANNULE
-            // proprement AVANT de retenter en mode direct.
-            try { await withTimeout(mgr.cancelDeviceConnection(cand.address), 3000, 'annulation').catch(() => {}); } catch (e) {}
+            // 0.7.25 : AVANT d'annuler — la connexion a peut-être abouti entre-temps
+            // (le timeout 20 s ne cancelle PAS la tentative sous-jacente d'Android).
+            const late = await grabConnected(cand.address);
+            if (late) { step('Connexion aboutie entre-temps — récupérée.'); return late; }
+            try { await withTimeout(mgr.cancelDeviceConnection(cand.address), 5000, 'annulation').catch(() => {}); } catch (e) {}
             step('1ʳᵉ tentative sans succès (' + String((e1 && e1.message) || e1).slice(0, 70) + ') — 2ᵈ mode (direct)…');
-            const dev2 = await withTimeout(mgr.connectToDevice(cand.address, { autoConnect: false }), 10000, 'connexion directe');
-            return { dev: dev2, how: 'connexion directe à l’appairé (directe)' };
+            try {
+              const dev2 = await withTimeout(mgr.connectToDevice(cand.address, { autoConnect: false }), 10000, 'connexion directe');
+              return { dev: dev2, how: 'connexion directe à l’appairé (directe)' };
+            } catch (e2) {
+              // 0.7.25 : « already connected » = la connexion EXISTE → on la récupère, jamais un échec.
+              const again = await grabConnected(cand.address);
+              if (again) { step('« Déjà connecté » : connexion existante récupérée.'); return again; }
+              throw e2;
+            }
           }
         } catch (e) { return null; }
       };
@@ -1972,6 +2003,7 @@ function AppComponent() {
   const [eqErr, setEqErr] = useState('');
   const [coverUrl, setCoverUrl] = useState(null);
   const [batt, setBatt] = useState({}); // 0.7.18 : batterie des appareils Bluetooth appairés (nom -> %)
+  const [bondedDevs, setBondedDevs] = useState([]); // 0.7.25 : liste des appareils APPAIRÉS (module natif)
   const [coverBusy, setCoverBusy] = useState(false);
   const [pinPrompt, setPinPrompt] = useState(null);
   const [pinInput, setPinInput] = useState('');
@@ -2289,6 +2321,9 @@ function AppComponent() {
       const outs = await CasqueAudio.listOutputs();
       setOutputs(outs || []);
       try { if (CasqueAudio.batteryLevels) setBatt(await CasqueAudio.batteryLevels() || {}); } catch (e) {}
+      // 0.7.25 : la liste des APPAIRÉS est affichée en permanence dans Appareil
+      // (avant, elle n'apparaissait que pendant le diagnostic).
+      try { if (CasqueAudio.bondedBluetooth) setBondedDevs(await CasqueAudio.bondedBluetooth() || []); } catch (e) {}
       const bt = (outs || []).find((o) => o && o.bluetooth);
       if (bt) setConnected(true, bt.name || 'Casque Bluetooth');
       else {
@@ -2430,17 +2465,26 @@ function AppComponent() {
   const fetchCover = useCallback(async (t) => {
     if (!t || !t.title) return null;
     try {
-      // Nettoie les titres importes qui sont des noms de fichiers
-      const title = cleanTrackTitle(t.title) || String(t.title || '').replace(/\.[a-z0-9]{2,4}$/i, '').trim();
       const artist = cleanTrackTitle(t.artist);
-      if (!title) return null;
-      const q = encodeURIComponent(((artist ? artist + ' ' : '') + title).slice(0, 80));
-      const r = await fetch('https://itunes.apple.com/search?term=' + q + '&entity=song&limit=5');
-      const j = await r.json();
-      const res = (j && j.results) || [];
-      const key = title.toLowerCase().slice(0, 12);
-      const hit = res.find((x) => (x.trackName || '').toLowerCase().indexOf(key) >= 0) || res[0];
-      if (hit && hit.artworkUrl100) return hit.artworkUrl100.replace('100x100', '600x600');
+      // 0.7.25 (retour : « la recherche de pochette ne s effectue pas ») : UNE seule
+      // requête échouait souvent (titres de fichiers, featuring, fautes). 3 tentatives :
+      // 1) titre nettoyé + artiste  2) titre BRUT du fichier (utile si le nettoyage a
+      // retiré un mot-clé utile)  3) artiste seul (au moins la bonne page d'artiste).
+      const clean = cleanTrackTitle(t.title) || String(t.title || '').replace(/\.[a-z0-9]{2,4}$/i, '').trim();
+      const raw = String(t.title || '').replace(/\.[a-z0-9]{2,4}$/i, '').trim();
+      const queries = [];
+      if (clean) queries.push((artist ? artist + ' ' : '') + clean);
+      if (raw && raw.toLowerCase() !== clean.toLowerCase()) queries.push(raw);
+      if (artist && artist.toLowerCase() !== clean.toLowerCase()) queries.push(artist);
+      for (const q0 of queries) {
+        const q = encodeURIComponent(q0.slice(0, 80));
+        const r = await fetch('https://itunes.apple.com/search?term=' + q + '&entity=song&limit=5');
+        const j = await r.json();
+        const res = (j && j.results) || [];
+        const key = clean.toLowerCase().slice(0, 12);
+        const hit = res.find((x) => (x.trackName || '').toLowerCase().indexOf(key) >= 0) || res[0];
+        if (hit && hit.artworkUrl100) return hit.artworkUrl100.replace('100x100', '600x600');
+      }
       return null;
     } catch (e) {
       // 0.7.15 : une erreur RÉSEAU ne doit plus être confondue avec « pochette absente ».
@@ -2508,10 +2552,14 @@ function AppComponent() {
   // (couleur non appliquée + boutons fragilisés). On ré-émet les options COMPLÈTES.
   // Note honnête : sur Android 13+, SI une pochette est affichée, Android peut tirer ses
   // couleurs de l'image et ignorer la nôtre — sans pochette, la teinte du thème s'applique.
+  // 0.7.25 (retour : la barre de lecture en notification ne prenait pas la nouvelle
+  // couleur du thème) : l'effet exigeait un morceau chargé (!player.track) — la couleur
+  // ne s'appliquait donc qu'après une lecture. On ré-émet dès le changement de teinte,
+  // sans condition de lecture.
   useEffect(() => {
-    if (!TrackPlayer || !TrackPlayer.updateOptions || !player.track) return;
+    if (!TrackPlayer || !TrackPlayer.updateOptions) return;
     TrackPlayer.updateOptions(notifOptions(ui.hue)).catch(() => {});
-  }, [ui.hue, player.track]);
+  }, [ui.hue]);
 
   function resetAll() {
     Alert.alert('Réinitialiser', 'Effacer réglages, touches et bibliothèque ?', [
@@ -2553,7 +2601,7 @@ function AppComponent() {
 
   const screens = {
     accueil: <AccueilScreen ui={ui} S={S} connected={connected} deviceName={deviceName} openTab={openTab} play={play} />,
-    appareil: <AppareilScreen ui={ui} connected={connected} deviceName={deviceName} outputs={outputs} refresh={refreshCasque} busy={casqueBusy} openTab={openTab} bleDiag={bleDiag} runBleDiag={runBleDiag} battery={batt} />,
+    appareil: <AppareilScreen ui={ui} connected={connected} deviceName={deviceName} outputs={outputs} refresh={refreshCasque} busy={casqueBusy} openTab={openTab} bleDiag={bleDiag} runBleDiag={runBleDiag} battery={batt} bonded={bondedDevs} />,
     audio: <AudioScreen ui={ui} S={S} set={set} eqLocked={S.limits.eqLocked} eqInfo={eqInfo} applyEq={applyEq} eqStatus={eqStatus} eqErr={eqErr} onBack={goBackTab} openTab={openTab} onUnlockEq={() => requirePin(() => set((prev) => ({ ...prev, limits: { ...prev.limits, eqLocked: false } })))} />,
     musique: <MusiqueScreen ui={ui} S={S} set={set} player={player} setPlayer={setPlayer} play={play} togglePlay={togglePlay} nextTrack={nextTrack} prevTrack={prevTrack} seekBy={seekBy} seekTo={seekTo} openPlayer={openPlayer} queueAdd={queueAdd} onOpenAudio={() => openTab('audio')} />,
     touches: <TouchesScreen ui={ui} S={S} set={set} requirePin={requirePin} onBack={goBackTab} openTab={openTab} />,
@@ -2741,8 +2789,6 @@ const st = StyleSheet.create({
   playBtn: { width: 48, height: 48, borderRadius: 18, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   listRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1 },
   dashedBtn: { borderWidth: 1, borderStyle: 'dashed', borderRadius: 16, paddingVertical: 12, alignItems: 'center' },
-  barTrack: { height: 22, borderRadius: 11, marginTop: 6, justifyContent: 'center' },
-  barFill: { height: 22, borderRadius: 11 },
   input: { borderWidth: 1, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 8, fontSize: 14, marginBottom: 8 },
   stepRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 16, paddingHorizontal: 10, paddingVertical: 8, marginBottom: 6, borderWidth: 1 },
   stepIdx: { width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginRight: 8 },

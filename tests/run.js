@@ -252,22 +252,75 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
   }
   assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
 });
-T('app.json : version 0.7.24', () => {
-  assert.strictEqual(appJson.expo.version, '0.7.24');
+T('app.json : version 0.7.25', () => {
+  assert.strictEqual(appJson.expo.version, '0.7.25');
   const pkg = JSON.parse(require('fs').readFileSync('package.json', 'utf8'));
-  assert.strictEqual(pkg.version, '0.7.24', 'package.json désynchronisé');
+  assert.strictEqual(pkg.version, '0.7.25', 'package.json désynchronisé');
+  assert.strictEqual(pkg.dependencies['@react-native-community/slider'], '^4.5.5', 'le slider natif doit être DÉCLARÉ (piège Metro 0.7.10-0.7.12)');
+});
+
+console.log('== 0.7.25 : curseur natif + BLE déjà-connecté-réutilisé + catalogue/pochettes/appairés ==');
+
+T('CAUSE « curseur ne passe pas » TERMINÉE : Bar = slider NATIF Android', () => {
+  assert.ok(appSrc.includes("import Slider from '@react-native-community/slider'"), 'import du slider natif absent');
+  assert.ok(appSrc.includes('onValueChange={onChange}'), 'le slider natif n est pas branché sur onChange');
+  assert.ok(appSrc.includes('thumbTintColor'), 'pouce du slider non coloré (l utilisateur doit VOIR que c est réglable)');
+  // plus AUCUN code de mesure/toucher maison dans Bar
+  assert.ok(!appSrc.includes('measureInWindow'), 'code de mesure maison encore présent (le composant qui a échoué 3 fois)');
+  assert.ok(!appSrc.includes('widthRef'), 'refs de largeur maison encore présentes');
+  assert.ok(!appSrc.includes('barTrack'), 'styles du curseur maison encore présents');
+  // le seek-bar et le swipe (qui marchent) restent intacts
+  assert.ok(appSrc.includes('onPanResponderRelease') === true || appSrc.includes('onPanResponderMove'), 'PanResponder ne doit pas disparaître (seek-bar/swipe)');
+});
+
+T('BLE 0.7.25 : « déjà connecté » = SUCCÈS, jamais un échec', () => {
+  assert.ok(appSrc.includes('grabConnected'), 'helper grabConnected absent (réutilisation de la connexion existante)');
+  assert.ok(appSrc.includes('isDeviceConnected'), 'vérification isDeviceConnected absente');
+  assert.ok(appSrc.includes('mgr.devices([addr])'), 'récupération de l appareil connecté absente');
+  assert.ok(appSrc.includes('récupérée sans rien annuler'), 'message de réutilisation absent');
+  assert.ok(appSrc.includes('connexion existante récupérée'), 'geste « already connected » = échec encore possible');
+  // on vérifie AVANT d annuler : l annulation ne doit PAS précéder grabConnected dans tryDirectConnect
+  const iGrab = appSrc.indexOf('const grabConnected');
+  const iTry = appSrc.indexOf('const tryDirectConnect');
+  assert.ok(iGrab > 0 && iTry > iGrab, 'grabConnected doit être défini avant tryDirectConnect');
+  assert.ok(appSrc.includes('20000'), 'fenêtre autoConnect 20 s absente (le casque streame, 12 s était trop court)');
+});
+
+T('Catalogue 0.7.25 : tri (A→Z, Z→A, favoris) + réordonner la bibliothèque', () => {
+  assert.ok(appSrc.includes("'A → Z'") && appSrc.includes("'Z → A'"), 'chips de tri absentes');
+  assert.ok(appSrc.includes("Favoris d’abord") && appSrc.includes("Ordre d’ajout"), 'tri favoris absent');
+  assert.ok(appSrc.includes('const moveTrack'), 'réordonnancement de la bibliothèque absent');
+  assert.ok(appSrc.includes("Monter dans l’ordre de la bibliothèque"), 'action monter absente du menu morceau');
+  assert.ok(appSrc.includes("Descendre dans l’ordre de la bibliothèque"), 'action descendre absente du menu morceau');
+});
+
+T('Pochettes 0.7.25 : 3 tentatives (propre, brut, artiste seul)', () => {
+  const iF = appSrc.indexOf('const fetchCover');
+  const seg = appSrc.slice(iF, iF + 2400);
+  assert.ok(seg.includes('3 tentatives'), 'commentaire des 3 tentatives absent');
+  assert.ok(seg.split('queries.push').length >= 4, 'il faut 3 requêtes (propre + brut + artiste)');
+});
+
+T('Appairés TOUJOURS visibles dans Appareil (plus seulement au diagnostic)', () => {
+  assert.ok(appSrc.includes('Appairés au téléphone'), 'carte des appairés absente');
+  assert.ok(appSrc.includes('bonded={bondedDevs}'), 'liste des appairés non transmise à AppareilScreen');
+  const iR = appSrc.indexOf('const refreshCasque');
+  const iB = appSrc.indexOf('setBondedDevs', iR);
+  assert.ok(iR > 0 && iB > iR, 'la liste des appairés n est pas chargée au rafraîchissement');
+});
+
+T('Notification 0.7.25 : couleur du thème appliquée SANS condition de lecture', () => {
+  assert.ok(!appSrc.includes('}, [ui.hue, player.track]);'), 'la couleur exigeait encore un morceau chargé (bug « rien ne change »)');
+  assert.ok(appSrc.includes('}, [ui.hue]);'), 'ré-émission de la couleur au changement de thème absente');
 });
 
 console.log('== 0.7.24 : tout-en-un (sliders fiables, EQ réel, BLE direct-first) ==');
 
-T('CAUSE RACINE « tout est fixé » : Bar ne dépend plus du seul onLayout', () => {
-  assert.ok(appSrc.includes('measureInWindow'), 'mesure de secours measureInWindow absente (curseurs inertes si onLayout = 0 sous Fabric)');
-  assert.ok(!appSrc.includes('if (p.disabled || !widthRef.current) return;'), 'sortie anticipée sur largeur inconnue encore présente (le bug « tout est fixé »)');
-  assert.ok(appSrc.includes('onPanResponderTerminationRequest: () => false'), 'le défilement vertical peut encore voler le glissement');
-  assert.ok(appSrc.includes('onPanResponderRelease: (e) => handle(e)'), 'simple appui = positionner le curseur absent');
-  assert.ok(appSrc.includes('hitSlop'), 'zone tactile non élargie');
+T('0.7.24->0.7.25 : le curseur maison (échoué 3 fois sur le terrain) est REMPLACÉ par le slider natif', () => {
+  // Le test 0.7.24 (mesure de secours) est supersedé : le composant maison est retiré.
+  assert.ok(!appSrc.includes('measureInWindow'), 'le code maison qui a échoué 3 fois est encore là');
+  assert.ok(appSrc.includes("import Slider from '@react-native-community/slider'"), 'slider natif absent');
 });
-
 T('EQ 0.7.24 : bandes RÉELLES du matériel + rééchantillonnage + migration', () => {
   assert.ok(appSrc.includes('resampleGains'), 'helper resampleGains absent');
   assert.ok(appSrc.includes('fmtHz'), 'libellé de fréquence réelle absent');
@@ -322,8 +375,9 @@ T('0.7.16 : recherche dans le catalogue (titre + artiste)', () => {
   const iQ = appSrc.indexOf("const [q, setQ] = useState('')");
   assert.ok(iQ > 0, 'état de recherche absent de MusiqueScreen');
   assert.ok(appSrc.includes('Rechercher un titre ou un artiste'), 'champ de recherche absent');
-  const iF = appSrc.indexOf('const filtered = S.tracks.filter');
+  const iF = appSrc.indexOf('const filtered = (() =>');
   assert.ok(iF > iQ, 'le filtre doit combiner recherche ET mood');
+  assert.ok(appSrc.includes('S.tracks.filter((t) =>'), 'la base du filtre a disparu');
   assert.ok(appSrc.includes("((t.title || '') + ' ' + (t.artist || '')").length === 0 ? false : true, '');
 });
 T('0.7.16 : plafond de volume réglable dans Son (pas seulement Réglages)', () => {
@@ -542,7 +596,7 @@ T('Aucune carte vide dans Appareil (restes de gabarit)', () => {
 
 T('Notification : changement de thème ré-émet les options COMPLÈTES (pas seulement { color })', () => {
   assert.ok(!appSrc.includes('updateOptions({ color:'), 'updateOptions PARTIEL { color } encore présent — RNTP remplace tout l’objet (couleur perdue + boutons fragilisés)');
-  const iEff = appSrc.indexOf('}, [ui.hue, player.track]);');
+  const iEff = appSrc.indexOf('}, [ui.hue]);');
   assert.ok(iEff > 0, 'effet thème->notification introuvable');
   const iStart = appSrc.lastIndexOf('useEffect', iEff);
   const seg = appSrc.slice(iStart, iEff);
@@ -649,7 +703,7 @@ T('Build reproductible : package-lock.json commité et synchronisé', () => {
   const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
   assert.strictEqual(lock.packages[''].version, pkg.version, 'la version du lock ne suit pas package.json');
   const want = new Set([...Object.keys(pkg.dependencies || {}), ...Object.keys(pkg.devDependencies || {})]);
-  const got = new Set(Object.keys(lock.packages[''].dependencies || {}));
+  const got = new Set([...Object.keys(lock.packages[''].dependencies || {}), ...Object.keys(lock.packages[''].devDependencies || {})]);
   for (const d of want) assert.ok(got.has(d), 'dep absente du lock : ' + d);
   for (const d of got) assert.ok(want.has(d), 'dep fantôme dans le lock : ' + d);
 });
@@ -746,7 +800,7 @@ T('Son : un EQ verrouillé est TOUJOURS expliqué et déverrouillable sur place'
 
 T('BLE : tentatives BORNÉES + rapport partageable même en interruption', () => {
   assert.ok(appSrc.includes('withTimeout'), 'les connexions directes ne sont pas bornées (autoConnect peut pendre indéfiniment = « ça ne ramène rien »)');
-  assert.ok(appSrc.includes('12000') && appSrc.includes('10000'), 'timeouts 12 s / 10 s absents');
+  assert.ok(appSrc.includes('20000') && appSrc.includes('10000'), 'timeouts 20 s / 10 s absents (0.7.25 : autoConnect porté à 20 s)');
   assert.ok(appSrc.includes('INTERROMPU (60 s)'), 'le garde-fou 60 s ne produit pas de rapport partageable (0.7.24 : 30 s coupait la chaîne DIRECT-FIRST en pleine réussite)');
   assert.ok(/service de localisation\) ACTIVÉE/.test(appSrc), 'le SERVICE de localisation (Position) manque dans la checklist (Android filtre 100 % des scans sans lui)');
 });

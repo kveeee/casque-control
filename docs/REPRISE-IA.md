@@ -117,6 +117,18 @@ node tests/harness/run.js             # harnais : 9 scénarios + SMASH TEST (~97
   résultats de scan ; (3) MIUI bride les scans dès son niveau de batterie par défaut →
   « Infos app → Batterie → Aucune restriction » ; (4) délai ~800 ms entre permissions et scan
   (Punch Through) ; (5) doublons d'appareils = historique d'appairage MIUI (dédoublonnage fait).
+- **Composant tactile maison qui échoue 3 fois = le REMPLACER** (0.7.25, règle définitive) :
+  le curseur maison a échoué 3 fois sur le terrain (« c est un mytho » 0.7.19, « tout est fixé »
+  0.7.21-0.7.24, « le curseur ne passe pas » 0.7.24) alors que le seek-bar du lecteur, LUI,
+  marchait. Après 2 tours de correctifs à l'aveugle, remplacé par le slider NATIF
+  (@react-native-community/slider 4.5.5, version Expo SDK 52). Leçon : ne pas réparer un
+  composant custom qui échoue à répétition — utiliser le composant standard de la plateforme.
+  (Le seek-bar et le swipe, qui marchent, restent intouchés.)
+- **BLE « Device is already connected » = SUCCÈS** (0.7.25, prouvé par le rapport terrain du
+  26/12) : la connexion directe RÉUISSAIT, puis le code l'annulait au lieu de la réutiliser
+  (et ble-plx annule lui-même une connexion existante dans connectToDevice). Règle :
+  AVANT d'annuler quoi que ce soit, vérifier isDeviceConnected + devices([addr]) et
+  RÉUTILISER. autoConnect porté à 20 s (le casque streame, Android peut être lent).
 - **Curseurs inertes « tout est fixé »** (0.7.24, CAUSE du retour récurrent EQ/plafond/volume
   « jamais réglables ») : le composant `Bar` (PanResponder maison) ne mesurait sa largeur QUE
   via `onLayout` ; sous la nouvelle architecture RN (Fabric, Xiaomi), largeur nulle ou tardive
@@ -139,7 +151,7 @@ node tests/harness/run.js             # harnais : 9 scénarios + SMASH TEST (~97
   `declic-crash.txt`. Ne jamais retirer ces instrumentation : elles transforment un échec muet
   en preuve. Demander une capture d'écran à l'utilisateur si elles apparaissent.
 
-## 6. État à la date de rédaction (0.7.24)
+## 6. État à la date de rédaction (0.7.25)
 
 - Fonctionnel et validé par l'utilisateur : démarrage sur Accueil + réouverture dernière page,
   onglet Musique, plafond réglable, batterie du casque, lecteur, pochettes, recherche, notification
@@ -159,6 +171,12 @@ node tests/harness/run.js             # harnais : 9 scénarios + SMASH TEST (~97
 - Chantiers suivants (accord utilisateur) : protocole constructeur (ANC/EQ/modes/gestes via
   GATT), universalité multi-casques, thème du lecteur synchronisé (notification + écran de veille),
   export/import des fichiers audio (pas seulement les chemins).
+- **0.7.25 (tout-en-un)** : curseur NATIF (règle ci-dessus), BLE « déjà connecté = succès »,
+  catalogue trié/réordonnable, pochettes 3 tentatives, appairés affichés en permanence dans
+  Appareil, notification recolorée à chaud (l'effet exigeait un morceau chargé). Dépendance
+  ajoutée PROPREMENT : @react-native-community/slider 4.5.5 déclaré dans package.json + lock
+  + vérifié dans le dex de l'APK (verify_apk.py) — le piège Metro 0.7.10-0.7.12 est couvert
+  par le test CI anti-dépendance-fantôme.
 - **0.7.24 (tout-en-un, demandé explicitement par l'utilisateur : « je veux tout, peu importe
   le résultat »)** : (1) curseurs réparés (cause « tout est fixé », voir règle au point 5) ;
   (2) EQ sur bandes RÉELLES du matériel + migration des gains sauvegardés ; (3) BLE = correctif
