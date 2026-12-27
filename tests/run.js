@@ -252,10 +252,10 @@ T('Aucune sequence d echappement visible dans le texte JSX (bug "\\u00e9" affich
   }
   assert.strictEqual(bugs, 0, bugs + ' sequence(s) \\uXXXX en texte JSX brut (affiche "\\u00e9" a l ecran)');
 });
-T('app.json : version 0.7.25', () => {
-  assert.strictEqual(appJson.expo.version, '0.7.25');
+T('app.json : version 0.7.26', () => {
+  assert.strictEqual(appJson.expo.version, '0.7.26');
   const pkg = JSON.parse(require('fs').readFileSync('package.json', 'utf8'));
-  assert.strictEqual(pkg.version, '0.7.25', 'package.json désynchronisé');
+  assert.strictEqual(pkg.version, '0.7.26', 'package.json désynchronisé');
   assert.strictEqual(pkg.dependencies['@react-native-community/slider'], '^4.5.5', 'le slider natif doit être DÉCLARÉ (piège Metro 0.7.10-0.7.12)');
 });
 
@@ -273,18 +273,23 @@ T('CAUSE « curseur ne passe pas » TERMINÉE : Bar = slider NATIF Android', () 
   assert.ok(appSrc.includes('onPanResponderRelease') === true || appSrc.includes('onPanResponderMove'), 'PanResponder ne doit pas disparaître (seek-bar/swipe)');
 });
 
-T('BLE 0.7.25 : « déjà connecté » = SUCCÈS, jamais un échec', () => {
+T('BLE 0.7.26 : tentative PENDANTE = annulation franche + retry, jamais un échec immédiat', () => {
   assert.ok(appSrc.includes('grabConnected'), 'helper grabConnected absent (réutilisation de la connexion existante)');
   assert.ok(appSrc.includes('isDeviceConnected'), 'vérification isDeviceConnected absente');
   assert.ok(appSrc.includes('mgr.devices([addr])'), 'récupération de l appareil connecté absente');
+  assert.ok(appSrc.includes("dev.connectionState === 'connected'"), 'grabConnected ne consulte pas l état du Device (le garde isDeviceConnected seul RATE les tentatives PENDANTES CONNECTING)');
   assert.ok(appSrc.includes('récupérée sans rien annuler'), 'message de réutilisation absent');
+  assert.ok(/already connected\/i/.test(appSrc), 'détection du message natif « already connected » absente');
+  assert.ok(appSrc.includes('Tentative pendante annulée'), 'annulation franche de la tentative pendante absente (le rapport 27/12 montre DeviceAlreadyConnected répété)');
   assert.ok(appSrc.includes('connexion existante récupérée'), 'geste « already connected » = échec encore possible');
-  // on vérifie AVANT d annuler : l annulation ne doit PAS précéder grabConnected dans tryDirectConnect
   const iGrab = appSrc.indexOf('const grabConnected');
   const iTry = appSrc.indexOf('const tryDirectConnect');
   assert.ok(iGrab > 0 && iTry > iGrab, 'grabConnected doit être défini avant tryDirectConnect');
   assert.ok(appSrc.includes('20000'), 'fenêtre autoConnect 20 s absente (le casque streame, 12 s était trop court)');
+  assert.ok(appSrc.includes('8000'), 'annulation franche 8 s absente (5 s était trop court : la tentative pendante survivait)');
+  assert.ok(appSrc.includes('streame actuellement'), 'avertissement « le casque streame » absent du diagnostic');
 });
+
 
 T('Catalogue 0.7.25 : tri (A→Z, Z→A, favoris) + réordonner la bibliothèque', () => {
   assert.ok(appSrc.includes("'A → Z'") && appSrc.includes("'Z → A'"), 'chips de tri absentes');
@@ -312,6 +317,45 @@ T('Appairés TOUJOURS visibles dans Appareil (plus seulement au diagnostic)', ()
 T('Notification 0.7.25 : couleur du thème appliquée SANS condition de lecture', () => {
   assert.ok(!appSrc.includes('}, [ui.hue, player.track]);'), 'la couleur exigeait encore un morceau chargé (bug « rien ne change »)');
   assert.ok(appSrc.includes('}, [ui.hue]);'), 'ré-émission de la couleur au changement de thème absente');
+});
+
+console.log('== 0.7.26 : BLE pendante + recherche réparée + seek notification + pochettes strictes + teinte + volume centralisé ==');
+
+T('Recherche 0.7.26 : les chips de tri sont SOUS la barre (plus dans la rangée du TextInput)', () => {
+  const iInput = appSrc.indexOf('Rechercher un titre ou un artiste');
+  assert.ok(iInput > 0, 'champ de recherche absent');
+  const iClose = appSrc.indexOf('</View>', iInput);
+  const iChips = appSrc.indexOf('st.chipWrap', iInput);
+  assert.ok(iChips > iClose, 'les chips de tri sont ENCORE dans la rangée du TextInput (le champ était écrasé, on ne pouvait plus taper)');
+  assert.ok(appSrc.includes('la recherche ne peut'), 'commentaire du correctif absent');
+});
+
+T('Seek notification 0.7.26 : progressUpdateEventInterval défini (timeline seekable)', () => {
+  assert.ok(appSrc.includes('progressUpdateEventInterval: 1'), 'progressUpdateEventInterval absent (la doc rntp.dev : la timeline de la notification n est active QUE avec ce drapeau)');
+  assert.ok(appSrc.includes('remote-seek'), 'handler remote-seek absent du service de lecture');
+});
+
+T('Pochettes 0.7.26 STRICTES : titre ET artiste exigés, jamais res[0] au hasard', () => {
+  const iF = appSrc.indexOf('const fetchCover');
+  const seg = appSrc.slice(iF, iF + 2600);
+  assert.ok(!seg.includes('|| res[0]'), 'res[0] encore accepté (c est lui qui mettait Florent Pagny à la place de Jungkook)');
+  assert.ok(seg.includes('artistName'), 'correspondance sur l artiste absente');
+  assert.ok(seg.includes('PAS de pochette'), 'règle « pas d image vaut mieux qu une fausse » absente');
+});
+
+T('Notification teintée 0.7.26 : PNG uni de la teinte en pochette de secours', () => {
+  assert.ok(appSrc.includes('pngSolidBase64'), 'générateur PNG absent');
+  assert.ok(appSrc.includes('tintPngBase64'), 'helper de teinte absent');
+  assert.ok(appSrc.includes('updateNowPlayingMetadata'), 'la pochette de secours n est pas appliquée au lecteur');
+  assert.ok(!appSrc.includes('Buffer.'), 'Buffer utilisé (absent de Hermes)');
+});
+
+T('Volume 0.7.26 CENTRALISÉ : plafond = multiplicateur, plus de curseur séparé', () => {
+  assert.ok(!appSrc.includes('set({ volume:'), 'curseur de volume séparé encore présent (double réglage en désordre)');
+  assert.ok(!appSrc.includes('S.volume'), 'références S.volume traînantes');
+  assert.ok(appSrc.includes('setVolume(S.maxVolume / 100)'), 'le plafond n est pas appliqué comme multiplicateur');
+  assert.ok(appSrc.includes('VOLUME CENTRALISÉ'), 'commentaire du correctif absent');
+  assert.ok(appSrc.includes('volume: S.volume') === false, 'volume encore exporté dans les sauvegardes');
 });
 
 console.log('== 0.7.24 : tout-en-un (sliders fiables, EQ réel, BLE direct-first) ==');

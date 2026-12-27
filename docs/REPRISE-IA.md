@@ -129,6 +129,12 @@ node tests/harness/run.js             # harnais : 9 scénarios + SMASH TEST (~97
   (et ble-plx annule lui-même une connexion existante dans connectToDevice). Règle :
   AVANT d'annuler quoi que ce soit, vérifier isDeviceConnected + devices([addr]) et
   RÉUTILISER. autoConnect porté à 20 s (le casque streame, Android peut être lent).
+- **BLE « already connected » peut être une tentative PENDANTE** (0.7.26, rapport terrain du
+  27/12) : `isDeviceConnected` renvoie FALSE pour un état CONNECTING (connexion en cours jamais
+  résolue) — donc « récupérer via isDeviceConnected » NE FONCTIONNE PAS dans ce cas. Seule
+  issue : `cancelDeviceConnection` FRANCHE (8 s, pas 5 — 5 s était trop court), pause 1 s,
+  nouvelle tentative directe. Et `grabConnected` doit d'abord consulter `devices([addr])` +
+  `dev.connectionState === 'connected'` SANS le garde isDeviceConnected.
 - **Curseurs inertes « tout est fixé »** (0.7.24, CAUSE du retour récurrent EQ/plafond/volume
   « jamais réglables ») : le composant `Bar` (PanResponder maison) ne mesurait sa largeur QUE
   via `onLayout` ; sous la nouvelle architecture RN (Fabric, Xiaomi), largeur nulle ou tardive
@@ -171,6 +177,15 @@ node tests/harness/run.js             # harnais : 9 scénarios + SMASH TEST (~97
 - Chantiers suivants (accord utilisateur) : protocole constructeur (ANC/EQ/modes/gestes via
   GATT), universalité multi-casques, thème du lecteur synchronisé (notification + écran de veille),
   export/import des fichiers audio (pas seulement les chemins).
+- **0.7.26 (tout-en-un, BLE prioritaire)** : (1) BLE : tentative pendante = annulation franche
+  + retry, grabConnected sans garde isDeviceConnected, avertissement « le casque streame » dans
+  le diagnostic ; (2) recherche tapée réparée (les chips de tri étaient DANS la rangée du
+  TextInput — elles l'écrasaient) ; (3) `progressUpdateEventInterval: 1` → curseur de
+  progression seekable dans notification/écran de veille (cause prouvée rntp.dev) ; (4) pochettes
+  STRICTES (titre ET artiste, sinon rien — le « Florent Pagny au lieu de Jungkook » venait de
+  `|| res[0]`) ; (5) notification teintée : PNG UNI de la teinte (générateur PNG pur JS sans
+  Buffer, testé avec PIL) passé en pochette de secours via updateNowPlayingMetadata ; (6) volume
+  centralisé : S.volume SUPPRIMÉ, le plafond = multiplicateur, boutons physiques = volume système.
 - **0.7.25 (tout-en-un)** : curseur NATIF (règle ci-dessus), BLE « déjà connecté = succès »,
   catalogue trié/réordonnable, pochettes 3 tentatives, appairés affichés en permanence dans
   Appareil, notification recolorée à chaud (l'effet exigeait un morceau chargé). Dépendance

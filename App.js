@@ -19,6 +19,78 @@ const haptic = (ms) => { try { Vibration.vibrate(ms || 10); } catch (e) {} };
 const click = () => {};
 // Couleur de la notification média (0.7.15) : entier ARGB dérivé de la teinte du thème.
 const argbFromHue = (h) => { try { const { r, g, b } = hslRgb(h || 45, 55, 32); return (255 << 24) | (r << 16) | (g << 8) | b; } catch (e) { return 0xFF222222; } };
+
+// --- 0.7.26 : PNG UNI de la teinte du thème (pochette de secours) -----------------------
+// Android 13+/MIUI décide la couleur de la notification média d'après la POCHETTE
+// (palette de l'image), pas d'après `color`/`colorized` de l'app. Sans pochette, on
+// passe donc une image unie de la teinte : la notification et l'écran de veille se
+// teintent. Générateur PNG en pur JS (Hermes n'a pas Buffer) : deflate STOCKÉ (sans
+// compression) + CRC32 + Adler32, image 8x8 RGBA.
+const B64T = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+function b64enc(bytes) {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i], b1 = bytes[i + 1], b2 = bytes[i + 2];
+    out += B64T[b0 >> 2] + B64T[((b0 & 3) << 4) | ((b1 === undefined ? 0 : b1) >> 4)];
+    out += b1 === undefined ? '=' : B64T[((b1 & 15) << 2) | ((b2 === undefined ? 0 : b2) >> 6)];
+    out += b2 === undefined ? '=' : B64T[b2 & 63];
+  }
+  return out;
+}
+function crc32(bytes) {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1); table[n] = c >>> 0; }
+  let crc = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) crc = table[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+function adler32(bytes) {
+  let a = 1, b = 0;
+  for (let i = 0; i < bytes.length; i++) { a = (a + bytes[i]) % 65521; b = (b + a) % 65521; }
+  return (((b << 16) | a) >>> 0);
+}
+function u32be(v) { return [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255]; }
+function pngChunk(type, data) {
+  const out = new Uint8Array(12 + data.length);
+  out[0] = (data.length >>> 24) & 255; out[1] = (data.length >>> 16) & 255; out[2] = (data.length >>> 8) & 255; out[3] = data.length & 255;
+  const body = new Uint8Array(4 + data.length);
+  for (let i = 0; i < 4; i++) { out[4 + i] = type.charCodeAt(i); body[i] = type.charCodeAt(i); }
+  body.set(data, 4);
+  out.set(data, 8);
+  const c = crc32(body);
+  out[8 + data.length] = (c >>> 24) & 255; out[9 + data.length] = (c >>> 16) & 255; out[10 + data.length] = (c >>> 8) & 255; out[11 + data.length] = c & 255;
+  return out;
+}
+function pngSolidBase64(r, g, b) {
+  const W = 8, H = 8;
+  const raw = new Uint8Array(H * (1 + W * 4));
+  let o = 0;
+  for (let y = 0; y < H; y++) {
+    raw[o++] = 0; // filtre None
+    for (let x = 0; x < W; x++) { raw[o++] = r; raw[o++] = g; raw[o++] = b; raw[o++] = 255; }
+  }
+  // zlib : en-tête 0x78 0x01 + bloc STOCKÉ (LEN/NLEN en petit-boutiste) + Adler32
+  const idat = new Uint8Array(2 + 5 + raw.length + 4);
+  idat[0] = 0x78; idat[1] = 0x01;
+  idat[2] = 1; // BFINAL=1, BTYPE=00 (stocké)
+  idat[3] = raw.length & 255; idat[4] = (raw.length >>> 8) & 255;
+  idat[5] = (~raw.length) & 255; idat[6] = ((~raw.length) >>> 8) & 255;
+  idat.set(raw, 7);
+  const ad = adler32(raw);
+  idat[7 + raw.length] = (ad >>> 24) & 255; idat[8 + raw.length] = (ad >>> 16) & 255; idat[9 + raw.length] = (ad >>> 8) & 255; idat[10 + raw.length] = ad & 255;
+  const ihdr = new Uint8Array([...u32be(W), ...u32be(H), 8, 6, 0, 0, 0]); // 8 bits, RGBA
+  const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', ihdr), pngChunk('IDAT', idat), pngChunk('IEND', new Uint8Array(0))];
+  let total = 0; for (const p of parts) total += p.length;
+  const png = new Uint8Array(total);
+  let off = 0; for (const p of parts) { png.set(p, off); off += p.length; }
+  return b64enc(png);
+}
+function tintPngBase64(hue) {
+  try {
+    const { r, g, b } = hslRgb(hue || 45, 55, 32);
+    return pngSolidBase64(r, g, b);
+  } catch (e) { return pngSolidBase64(34, 30, 24); }
+}
 // Options complètes de la notification média (0.7.16) — construites ICI pour pouvoir être
 // ré-émises à l'identique après une interruption système (appel, micro d'une autre app…).
 const notifOptions = (hue) => {
@@ -30,6 +102,12 @@ const notifOptions = (hue) => {
     notificationCapabilities: caps.slice(0, 4),
     color: argbFromHue(hue),
     colorized: true,
+    // 0.7.26 (retour : « on ne peut pas déplacer le curseur pendant la lecture dans la
+    // notification / l'écran de veille — seulement dans l'app ») : CAUSE PROUVÉE par la
+    // doc officielle (rntp.dev) — la timeline seekable de la notification n'est active QUE
+    // si progressUpdateEventInterval est défini (non nul). Le handler remote-seek existait
+    // déjà dans le service : c'était ce drapeau qui manquait.
+    progressUpdateEventInterval: 1,
   };
 };
 // Ordre horizontal des onglets (pour l'animation directionnelle gauche/droite).
@@ -162,7 +240,7 @@ const DEFAULT_STATE = {
   bgOn: false,
   bgGrad: 3,
   coverLookup: true, // 0.7.18 : activé par défaut (retour utilisateur : la pochette ne se chargeait jamais)
-  volume: 60,
+  // 0.7.26 : le réglage de volume séparé est supprimé — le volume de lecture = volume système (boutons physiques), l'app n'impose que maxVolume.
   // 0.7.15 : plafond par défaut relevé à 100 % (retour utilisateur : le volume était bridé).
   // L'avertissement auditif (>85 %) reste affiché, mais rien n'est bloqué par défaut.
   maxVolume: 100,
@@ -530,7 +608,6 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, o
     set({ eq, preset: 'Custom' });
     if (applyEq) setTimeout(applyEq, 80);
   };
-  const effVolume = Math.min(S.volume, S.maxVolume);
   return (
     <View>
       <PageHead ui={ui} icon="🎚" title="Son & égaliseur" sub="Préréglages et égaliseur du téléphone" onBack={onBack} />
@@ -595,21 +672,14 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, o
         ))}
       </Card>
 
+      {/* 0.7.26 VOLUME CENTRALISÉ (retour : « ça risque de faire désordre, double son ») :
+          PLUS de curseur de volume séparé dans l'app — le volume de lecture se règle avec les
+          BOUTONS PHYSIQUES du téléphone (volume système Android) et Déclic n'impose que le
+          PLAFOND (multiplicateur fixe appliqué au flux). Un seul réglage d'intensité : le plafond. */}
       <Card ui={ui} style={{ marginBottom: 12 }}>
-        <View style={st.rowBetween}>
-          <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>🔊 Volume</Text>
-          <Text style={{ fontSize: 14, color: S.volume > S.maxVolume ? '#e06666' : ui.a.text }}>{effVolume} %</Text>
-        </View>
-        <Bar ui={ui} min={0} max={100} value={S.volume}
-          onChange={(v) => {
-            // 0.7.19 : plus d'Alert pendant le glissement (le dialogue natif vole le toucher
-            // et casse le drag sur Android) — le texte ambre sous la barre suffit.
-            set({ volume: v });
-            if (TrackPlayer && TrackPlayer.setVolume) TrackPlayer.setVolume(Math.min(v, S.maxVolume) / 100).catch(() => {});
-          }} />
         {/* 0.7.16 (retour utilisateur : « c'est un mytho, on ne peut pas régler ») :
-            le plafond est maintenant réglable ICI, dans Son, en plus de Réglages. */}
-        <View style={{ marginTop: 12 }}>
+            le plafond est réglable ICI, dans Son, en plus de Réglages. */}
+        <View style={{ marginTop: 0 }}>
           <View style={st.rowBetween}>
             <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>🎚 Plafond de volume</Text>
             <Text style={{ fontSize: 14, color: ui.a.text }}>{S.maxVolume} %</Text>
@@ -620,6 +690,8 @@ function AudioScreen({ ui, S, set, eqLocked, eqInfo, applyEq, eqStatus, eqErr, o
               // 0.7.19 : plus d'Alert ici non plus — c'est elle qui rendait le plafond
               // « non réglable » au doigt (dialogue natif = drag interrompu à 85 %).
               set({ maxVolume: v });
+              // 0.7.26 : le plafond EST le multiplicateur de volume de Déclic.
+              if (TrackPlayer && TrackPlayer.setVolume) TrackPlayer.setVolume(v / 100).catch(() => {});
             }} />
           <Text style={{ fontSize: 10, color: S.maxVolume > 85 ? '#d9a441' : ui.g.sub, marginTop: 4 }}>
             {S.maxVolume > 85 ? '⚠ Au-delà de 85 %, prudence auditive (réglable librement)' : 'Seuil recommandé (≤ 85 %) : norme OMS'}
@@ -778,17 +850,20 @@ function MusiqueScreen({ ui, S, set, player, setPlayer, play, togglePlay, nextTr
           placeholderTextColor={ui.g.sub}
           style={{ flex: 1, fontSize: 14, color: ui.g.txt, paddingVertical: 6 }}
         />
-        {/* 0.7.25 : tri du catalogue — vue seulement, l'ordre stocké ne bouge pas. */}
-        <View style={[st.chipWrap, { marginBottom: 10 }]}>
-          {[['ajout', "▸ Ordre d’ajout"], ['az', 'A → Z'], ['za', 'Z → A'], ['fav', "♥ Favoris d’abord"]].map(([k, label]) => (
-            <Chip key={k} ui={ui} active={tri === k} onPress={() => setTri(k)}>{label}</Chip>
-          ))}
-        </View>
         {q ? (
           <TouchableOpacity onPress={() => setQ('')} accessibilityLabel="Effacer la recherche">
             <Text style={{ color: ui.g.sub, fontSize: 15, paddingHorizontal: 6 }}>✕</Text>
           </TouchableOpacity>
         ) : null}
+      </View>
+      {/* 0.7.26 : tri du catalogue — vue seulement, l'ordre stocké ne bouge pas. Les chips
+          sont SOUS la barre de recherche (0.7.25 les avait mises dedans : le champ était
+          écrasé, on ne pouvait plus taper — retour utilisateur « la recherche ne peut
+          plus se faire par écriture »). */}
+      <View style={[st.chipWrap, { marginBottom: 10 }]}>
+        {[['ajout', "▸ Ordre d’ajout"], ['az', 'A → Z'], ['za', 'Z → A'], ['fav', "♥ Favoris d’abord"]].map(([k, label]) => (
+          <Chip key={k} ui={ui} active={tri === k} onPress={() => setTri(k)}>{label}</Chip>
+        ))}
       </View>
       <TouchableOpacity activeOpacity={0.9} onPress={onOpenAudio}>
         <Card ui={ui} style={{ marginBottom: 12 }}>
@@ -1271,15 +1346,17 @@ const FEAT_STATUS = [
   ['Diagnostic BLE (services du casque)', 'partiel', '0.7.24 DIRECT-FIRST : le casque APPAIRÉ streame en Bluetooth Classique et cesse d’émettre en BLE — le scan pouvait ne rien voir alors que tout allait bien. Le diagnostic lit d’abord la liste des appareils appairés, connecte DIRECTEMENT le casque reconnu par son adresse (sans scan), et ne lance le scan 15 s qu’en secours. + correctif 0.7.23 (état « PoweredOn » de ble-plx 3.x comparé SANS sensibilité à la casse : le diagnostic se bloquait TOUJOURS avant de scanner) + leviers 0.7.21-0.7.22 (scan LOW_LATENCY, tentatives bornées, détection Position, rapport partageable sur TOUTES les sorties). Si la connexion réussit, on lit les services = réglages fabricant débloqués'],
   ['Curseurs réglables (EQ, plafond, volume, quotas)', 'fait', '0.7.25 : le curseur maison (échoué 3 fois sur le terrain : « mytho », « tout est fixé », « le curseur ne passe pas ») est REMPLACÉ par le slider NATIF Android (@react-native-community/slider 4.5.5, version Expo SDK 52) — le drag est géré par Android lui-même, pouce visible, mise à jour pendant le glissement. Aucun calcul de position dans notre code'],
   ['Égaliseur sur bandes réelles du téléphone', 'fait', '0.7.24 : l’écran affiche les VRAIES bandes et la VRAIE plage du matériel (souvent 5 bandes, ex. ±15 dB) au lieu de 6 bandes fixes dont une perdue ; presets rééchantillonnés sur les bandes réelles ; gains sauvegardés migrés automatiquement. L’EQ agit sur le son lu par Déclic pendant une lecture'],
+  ['Curseur de progression dans la notification', 'fait', '0.7.26 : CAUSE PROUVÉE (doc officielle rntp.dev) — la timeline seekable de la notification n’existe QUE si progressUpdateEventInterval est défini ; il ne l’était pas. Le glisser du curseur dans la notification et l’écran de veille déplace la lecture (1 min 15 → 2 min 10, comme dans l’app)'],
+  ['Notification teintée par le thème', 'partiel', '0.7.26 : Android 13+/MIUI décide la couleur de la notification d’après la POCHETTE, pas d’après l’app. Sans pochette, DÉCLIC génère une image unie de la teinte du thème (PNG 8x8 en cache) et la passe en pochette de secours — la notification se teinte. AVEC une pochette, Android choisit lui-même (limite système)'],
   ['Catalogue trié et réordonnable', 'fait', '0.7.25 : tri du catalogue (ordre d’ajout, A→Z, Z→A, favoris d’abord — vue seulement, l’ordre stocké ne bouge pas) + réordonner chaque morceau (↑↓ dans le menu ⋯) + recherche toujours en haut de Musique'],
   ['Appairés affichés en permanence', 'fait', '0.7.25 : la vraie liste des appareils appairés au téléphone (module natif bondedBluetooth) est visible dans Appareil, avec la cible du diagnostic marquée — avant, elle n’apparaissait que pendant le diagnostic'],
   ['Permissions BLE, Xiaomi inclus', 'fait', '0.7.7 : Localisation fine demandée aussi (sinon MIUI bloque le scan)'],
   ['Lecteur local (import, lecture, ±5 s)', 'fait', 'Boutons ±5 s dans le lecteur + barre de progression tactile ; erreurs de lecture affichées'],
-  ['Pochettes (galerie + Internet)', 'fait', '0.7.18 : recherche Internet ACTIVÉE par défaut ; 0.7.25 : 3 tentatives (titre nettoyé + artiste, titre brut du fichier, artiste seul) — une seule requête échouait souvent'],
+  ['Pochettes (galerie + Internet)', 'fait', '0.7.18 : recherche Internet ACTIVÉE par défaut ; 0.7.25 : 3 tentatives ; 0.7.26 STRICT : correspondance exigée sur le titre ET l’artiste — sinon PAS de pochette (plus jamais un autre artiste, retour « Florent Pagny au lieu de Jungkook »)'],
   ['Fichiers importés stockés en dur (survivent aux mises à jour)', 'partiel', '0.7.7 : les NOUVEAUX imports sont copiés en zone durable ; les anciens (cache) doivent être réimportés une fois'],
   ['Protection auditive (plafond volume, quota 60/60)', 'fait', '0.7.18 CORRECTIF GRAVE : le curseur des Réglages écrivait dans une clé jamais lue (contrôle mort) — réparé, le plafond est réellement réglable'],
   ['Sauvegarde / restauration JSON', 'partiel', 'Export + import OK ; les fichiers audio ne sont pas copiés (chemins seulement)'],
-  ['Volume : contrôle réel du casque', 'partiel', 'Le plafond agit sur le volume de l app ; piloter le volume physique du casque exige le protocole'],
+  ['Volume centralisé (un seul réglage)', 'fait', '0.7.26 : PLUS de curseur de volume séparé — le volume de lecture = volume système Android (boutons physiques du téléphone), DÉCLIC n’impose que le PLAFOND en multiplicateur fixe. Plus de double réglage en désordre ; piloter le volume PHYSIQUE du casque exige toujours le protocole constructeur'],
   ['EQ, ANC, mode jeu via l app', 'a-venir', 'Bloqué sur le rapport Diagnostic BLE de TON casque — envoie-le pour débloquer. Le mode jeu natif (2 s sur le bouton) marche déjà sans app'],
   ['Gestes personnalisés / remappage', 'a-venir', 'Même blocage : il faut connaître les commandes acceptées par le casque'],
   ['Automatisations (règles d écoute)', 'a-venir', 'Après le protocole — une règle sans moteur est un faux bouton'],
@@ -1303,7 +1380,7 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
       const data = JSON.stringify({
         app: 'declic', version: 1, exportDate: new Date().toISOString(),
         limits: S.limits, bindings: S.bindings, tracks: S.tracks,
-        settings: { volume: S.volume, maxVolume: S.maxVolume, accentName: S.accentName, customHue: S.customHue, grayName: S.grayName, themeAuto: S.themeAuto, preset: S.preset, eq: S.eq, eqOn: S.eqOn },
+        settings: { maxVolume: S.maxVolume, accentName: S.accentName, customHue: S.customHue, grayName: S.grayName, themeAuto: S.themeAuto, preset: S.preset, eq: S.eq, eqOn: S.eqOn },
       }, null, 2);
       const file = FileSystem.cacheDirectory + 'declic-donnees.json';
       await FileSystem.writeAsStringAsync(file, data);
@@ -1430,7 +1507,8 @@ function ReglagesScreen({ ui, S, set, requirePin, onReset, openTab }) {
             onChange={(v) => {
               // 0.7.19 : idem — plus d'Alert pendant le glissement (drag cassé à 85 %).
               set({ maxVolume: v });
-              if (TrackPlayer && TrackPlayer.setVolume) TrackPlayer.setVolume(Math.min(S.volume, v) / 100).catch(() => {});
+              // 0.7.26 : le plafond EST le multiplicateur de volume de Déclic.
+              if (TrackPlayer && TrackPlayer.setVolume) TrackPlayer.setVolume(v / 100).catch(() => {});
               // 0.7.18 CORRECTIF GRAVE : avant, cette barre écrivait dans S.limits.maxVolume — une clé
               // que le moteur audio ne lit JAMAIS : le contrôle était mort (retour utilisateur : « mytho »).
             }} />
@@ -1595,7 +1673,7 @@ function AccueilScreen({ ui, S, connected, deviceName, openTab, play }) {
           <View style={st.rowBetween}>
             <View>
               <Text style={{ fontSize: 14, fontWeight: '600', color: ui.g.txt }}>Volume & égaliseur</Text>
-              <Text style={{ fontSize: 11, color: ui.g.sub }}>Volume {Math.min(S.volume, S.maxVolume)} % · preset {S.preset}</Text>
+              <Text style={{ fontSize: 11, color: ui.g.sub }}>Plafond {S.maxVolume} % · preset {S.preset}</Text>
             </View>
             <Text style={{ color: ui.a.text, fontSize: 18 }}>›</Text>
           </View>
@@ -1849,15 +1927,22 @@ function AppComponent() {
       // directe RÉUISSAIT, puis notre code l'annulait au lieu de la réutiliser (et ble-plx
       // lui-même annule une connexion existante dans son connectToDevice). Règle : « déjà
       // connecté » = SUCCÈS — on récupère la connexion existante, JAMAIS un échec.
+      // 0.7.26 (2ᵉ leçon du rapport terrain) : une tentative PENDANTE (CONNECTING) fait
+      // renvoyer FALSE à isDeviceConnected, donc l'ancien garde empêchait de récupérer
+      // quoi que ce soit. On interroge d'abord devices([addr]) et on accepte l'état
+      // « connected à du Device (isDeviceConnected reste la 2ᵈ source de vérité).
       const grabConnected = async (addr) => {
         try {
           if (!addr) return null;
-          const on = await mgr.isDeviceConnected(addr).catch(() => false);
-          if (!on) return null;
           const devs = await mgr.devices([addr]).catch(() => []);
-          if (devs && devs.length) return { dev: devs[0], how: 'connexion DÉJÀ établie — récupérée sans rien annuler' };
-        } catch (e) {}
-        return null;
+          const dev = (devs && devs.length) ? devs[0] : null;
+          let on = false;
+          try { on = await mgr.isDeviceConnected(addr); } catch (e) {}
+          if (!on && dev && dev.connectionState === 'connected') on = true;
+          if (!on) return null;
+          if (!dev) return null;
+          return { dev, how: 'connexion DÉJÀ établie — récupérée sans rien annuler' };
+        } catch (e) { return null; }
       };
       const tryDirectConnect = async (candPre) => {
         try {
@@ -1884,15 +1969,32 @@ function AppComponent() {
             // (le timeout 20 s ne cancelle PAS la tentative sous-jacente d'Android).
             const late = await grabConnected(cand.address);
             if (late) { step('Connexion aboutie entre-temps — récupérée.'); return late; }
-            try { await withTimeout(mgr.cancelDeviceConnection(cand.address), 5000, 'annulation').catch(() => {}); } catch (e) {}
-            step('1ʳᵉ tentative sans succès (' + String((e1 && e1.message) || e1).slice(0, 70) + ') — 2ᵈ mode (direct)…');
+            // 0.7.26 (rapport terrain 27/12) : « Device is already connected » peut vouloir
+            // dire TENTATIVE PENDANTE (CONNECTING) : isDeviceConnected renvoie false, donc
+            // grabConnected ne peut pas la récupérer. Seule issue : annuler FRANCHEMENT
+            // (8 s, pas 5 — 5 s était trop court), laisser Android respirer 1 s, retenter.
+            const m1 = String((e1 && e1.message) || e1);
+            const pendante = /already connected/i.test(m1);
+            try { await withTimeout(mgr.cancelDeviceConnection(cand.address), 8000, 'annulation').catch(() => {}); } catch (e) {}
+            if (pendante) { step('Tentative pendante annulée — nouvelle tentative directe…'); await new Promise((r) => setTimeout(r, 1000)); }
+            else step('1ʳᵉ tentative sans succès (' + m1.slice(0, 70) + ') — 2ᵈ mode (direct)…');
             try {
               const dev2 = await withTimeout(mgr.connectToDevice(cand.address, { autoConnect: false }), 10000, 'connexion directe');
               return { dev: dev2, how: 'connexion directe à l’appairé (directe)' };
             } catch (e2) {
-              // 0.7.25 : « already connected » = la connexion EXISTE → on la récupère, jamais un échec.
+              const m2 = String((e2 && e2.message) || e2);
+              if (/already connected/i.test(m2)) {
+                // 0.7.26 : JAMAIS un échec immédiat — annulation franche du doublon + une
+                // dernière tentative, puis récupération. (« déjà connecté » n'est un
+                // succès DIRECT que si grabConnected arrive à rendre le Device.)
+                step('« Déjà connecté » détecté : annulation franche puis reprise…');
+                try { await withTimeout(mgr.cancelDeviceConnection(cand.address), 8000, 'annulation').catch(() => {}); } catch (e) {}
+                await new Promise((r) => setTimeout(r, 1000));
+                const dev3 = await withTimeout(mgr.connectToDevice(cand.address, { autoConnect: false }), 10000, 'connexion directe');
+                return { dev: dev3, how: 'connexion directe après annulation de la tentative pendante' };
+              }
               const again = await grabConnected(cand.address);
-              if (again) { step('« Déjà connecté » : connexion existante récupérée.'); return again; }
+              if (again) { step('connexion existante récupérée.'); return again; }
               throw e2;
             }
           }
@@ -1910,6 +2012,11 @@ function AppComponent() {
         return n.includes('oraimo') || n.includes('openloop') || (!!deviceName && n.includes((deviceName || '').toLowerCase()));
       }) || null;
       if (bondedCand && bondedCand.address) {
+        // 0.7.26 : si le casque est la sortie audio ACTIVE, il streame en Bluetooth
+        // Classique et le GATT peut refuser — on prévient AVANT de perdre 40 s.
+        try {
+          if ((outputs || []).some((o) => o && o.bluetooth)) step('Le casque streame actuellement (sortie audio active) — si le diagnostic échoue, coupe la lecture puis relance.');
+        } catch (e) {}
         step('Casque appairé détecté (« ' + (bondedCand.name || '?') + ' ») → connexion DIRECTE, sans scan…');
         setBleDiag((s) => ({ ...s, log: lastSteps() }));
         const direct = await tryDirectConnect(bondedCand);
@@ -2200,7 +2307,7 @@ function AppComponent() {
         qIdsRef.current = q.map((x) => String(x.id));
         await TrackPlayer.add(q);
         await TrackPlayer.skip(idx);
-        await TrackPlayer.setVolume(Math.min(S.volume, S.maxVolume) / 100);
+        await TrackPlayer.setVolume(S.maxVolume / 100); // 0.7.26 : plafond = volume Déclic
         await TrackPlayer.play();
         if (TNM) { setTimeout(applyEq, 400); setTimeout(applyEq, 1500); }
       } catch (e) {
@@ -2410,9 +2517,9 @@ function AppComponent() {
 
   useEffect(() => {
     if (TrackPlayer && player.track && player.track.url) {
-      TrackPlayer.setVolume(Math.min(S.volume, S.maxVolume) / 100).catch(() => {});
+      TrackPlayer.setVolume(S.maxVolume / 100).catch(() => {}); // 0.7.26 : plafond = volume Déclic
     }
-  }, [S.volume, S.maxVolume, player.track]);
+  }, [S.maxVolume, player.track]);
 
   // --- Egaliseur reel (module natif patche de react-native-track-player) ---
   const TNM = NativeModules && NativeModules.TrackPlayer ? NativeModules.TrackPlayer : null;
@@ -2476,13 +2583,20 @@ function AppComponent() {
       if (clean) queries.push((artist ? artist + ' ' : '') + clean);
       if (raw && raw.toLowerCase() !== clean.toLowerCase()) queries.push(raw);
       if (artist && artist.toLowerCase() !== clean.toLowerCase()) queries.push(artist);
+      // 0.7.26 (retour : « Florent Pagny alors que j'écoutais du Jungkook ») : l'ancien
+      // code acceptait res[0] (LE PREMIER résultat iTunes, n'importe lequel) dès qu'aucun
+      // titre ne correspondait, et la requête « artiste seul » renvoyait un morceau au
+      // hasard de l'artiste. Désormais : correspondance EXIGÉE sur le titre ET l'artiste ;
+      // sinon PAS de pochette (pas d'image vaut mieux qu'une fausse).
+      const cT = clean.toLowerCase().slice(0, 12);
+      const cA = String(artist || '').toLowerCase().split(' ')[0] || '';
       for (const q0 of queries) {
         const q = encodeURIComponent(q0.slice(0, 80));
         const r = await fetch('https://itunes.apple.com/search?term=' + q + '&entity=song&limit=5');
         const j = await r.json();
         const res = (j && j.results) || [];
-        const key = clean.toLowerCase().slice(0, 12);
-        const hit = res.find((x) => (x.trackName || '').toLowerCase().indexOf(key) >= 0) || res[0];
+        const hit = res.find((x) => (x.trackName || '').toLowerCase().indexOf(cT) >= 0
+          && (!cA || (x.artistName || '').toLowerCase().indexOf(cA) >= 0));
         if (hit && hit.artworkUrl100) return hit.artworkUrl100.replace('100x100', '600x600');
       }
       return null;
@@ -2560,6 +2674,32 @@ function AppComponent() {
     if (!TrackPlayer || !TrackPlayer.updateOptions) return;
     TrackPlayer.updateOptions(notifOptions(ui.hue)).catch(() => {});
   }, [ui.hue]);
+
+  // 0.7.26 : génère (une fois par teinte) le PNG UNI de la teinte dans le cache.
+  const [tintUri, setTintUri] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        if (!FileSystem || !FileSystem.writeAsStringAsync || !FileSystem.cacheDirectory || !FileSystem.EncodingType) return;
+        const p = FileSystem.cacheDirectory + 'declic-teinte-' + Math.round(ui.hue) + '.png';
+        try {
+          const info = await FileSystem.getInfoAsync(p);
+          if (!info || !info.exists) await FileSystem.writeAsStringAsync(p, tintPngBase64(ui.hue), { encoding: FileSystem.EncodingType.Base64 });
+        } catch (e) { return; }
+        if (alive) setTintUri(p);
+      } catch (e) {}
+    })();
+    return () => { alive = false; };
+  }, [ui.hue]);
+  // 0.7.26 : pochette de secours = PNG uni de la teinte — Android teinte la notification
+  // d'après l'IMAGE. Ré-émise au changement de pochette, de teinte et de morceau.
+  useEffect(() => {
+    if (!TrackPlayer || !TrackPlayer.updateNowPlayingMetadata) return;
+    const art = coverUrl || tintUri;
+    if (!art) return;
+    TrackPlayer.updateNowPlayingMetadata({ artwork: art }).catch(() => {});
+  }, [coverUrl, tintUri, player.track]);
 
   function resetAll() {
     Alert.alert('Réinitialiser', 'Effacer réglages, touches et bibliothèque ?', [

@@ -45,7 +45,9 @@ def main():
               'Ton son, ton casque, tes moods', 'Démarrage sur Accueil', 'cc_last_tab_v1',
               'CAUSE TROUVÉE', 'Déverrouiller maintenant',
               # 0.7.25 : curseurs natifs + BLE déjà-connecté-réutilisé + appairés affichés
-              'Appairés au téléphone', 'connexion DÉJÀ établie']:
+              'Appairés au téléphone', 'connexion DÉJÀ établie',
+              # 0.7.26 : BLE tentative pendante + avertissement streaming + seek notification
+              'Tentative pendante annulée', 'Le casque streame actuellement']:
         check('chaîne présente dans le bundle : %s' % s, in_bundle(s))
     for s in ['phase 0.7', 'EN 50332']:
         check('chaîne retirée absente du bundle : %s' % s, not in_bundle(s))
